@@ -1,6 +1,7 @@
 from typing import Optional, Tuple
 
 import numpy as np
+from scipy import ndimage
 from scipy.spatial.distance import cdist
 from scipy.stats import gaussian_kde
 
@@ -272,3 +273,68 @@ def confidence_based_inpainting(
         mask_copy[filtered_pixels[:, 0], filtered_pixels[:, 1]] = 0
 
     return result
+
+
+def compare_region_with_neighbors(img, mask, neighbor_width=1):
+    """
+    Compare the average signal of a masked region with its neighboring pixels.
+
+    Parameters:
+    -----------
+    img : ndarray (n,n)
+        Grayscale image
+    mask : ndarray (n,n)
+        Binary mask where 1s indicate region of interest, 0s are background
+    neighbor_width : int
+        Width of the neighboring region around the mask (default=1)
+
+    Returns:
+    --------
+    dict with keys:
+        - 'region_mean': Average signal in the masked region
+        - 'neighbor_mean': Average signal in neighboring pixels
+        - 'difference': region_mean - neighbor_mean
+        - 'relative_change': (region_mean - neighbor_mean) / neighbor_mean
+        - 'neighbor_mask': Binary mask of the neighboring region
+    """
+
+    # Ensure inputs are numpy arrays
+    img = np.array(img)
+    mask = np.array(mask, dtype=bool)
+
+    # Calculate mean of the masked region
+    region_pixels = img[mask]
+    region_mean = np.mean(region_pixels)
+
+    # Create dilated mask to find neighbors
+    # Use a structuring element to expand the mask
+    struct_elem = ndimage.generate_binary_structure(2, 1)  # 4-connectivity
+    dilated_mask = mask.copy()
+
+    # Dilate multiple times based on neighbor_width
+    for _ in range(neighbor_width):
+        dilated_mask = ndimage.binary_dilation(dilated_mask, structure=struct_elem)
+
+    # Neighbor region is dilated area minus original mask
+    neighbor_mask = dilated_mask & (~mask)
+
+    # Calculate mean of neighboring pixels
+    if np.sum(neighbor_mask) == 0:
+        raise ValueError("No neighboring pixels found. The mask might touch image boundaries.")
+
+    neighbor_pixels = img[neighbor_mask]
+    neighbor_mean = np.mean(neighbor_pixels)
+
+    # Calculate differences
+    difference = region_mean - neighbor_mean
+    relative_change = difference / neighbor_mean if neighbor_mean != 0 else np.inf
+
+    return {
+        "region_mean": region_mean,
+        "neighbor_mean": neighbor_mean,
+        "difference": difference,
+        "relative_change": relative_change,
+        "neighbor_mask": neighbor_mask,
+        "region_size": np.sum(mask),
+        "neighbor_size": np.sum(neighbor_mask),
+    }
