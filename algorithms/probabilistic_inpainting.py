@@ -338,3 +338,26 @@ def compare_region_with_neighbors(img, mask, neighbor_width=1):
         "region_size": np.sum(mask),
         "neighbor_size": np.sum(neighbor_mask),
     }
+
+
+def visualize_comparison(result, threshold, verbose=True):
+    """
+    Simple text-based visualization of the comparison results.
+    """
+    num_width = 8
+    if verbose:
+        print(f"Region Analysis:")
+        print(f"\tRegion mean:         {result['region_mean']:.3f}")
+        print(f"\tRegion size:         {result['region_size']:d} pixels")
+        print(f"\tNeighbor mean:       {result['neighbor_mean']:.3f}")
+        print(f"\tNeighbor size:       {result['neighbor_size']:d} pixels")
+        print(f"\tAbsolute difference: {result['difference']:.3f}")
+
+    if abs(result["relative_change"]) > threshold:
+        print(
+            f"\tRelative change:     {result['relative_change']:.3f} ({result['relative_change']*100:.1f}%) → Significant change detected!"
+        )
+    else:
+        print(
+            f"\tRelative change:     {result['relative_change']:.3f} ({result['relative_change']*100:.1f}%) → No significant change detected."
+        )
