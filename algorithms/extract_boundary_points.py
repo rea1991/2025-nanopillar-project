@@ -1,3 +1,4 @@
+import argparse
 import pathlib
 from typing import Tuple
 
@@ -7,16 +8,64 @@ import pyclesperanto as cle
 from bioio import BioImage
 from numpy.typing import NDArray
 
-coords_path = pathlib.Path("data/input/250911_HeLaHp1_s2_p5_1600nm_4umpitch_4_nuc3_voxel_coords.npy")
-czi_path = pathlib.Path("data/input/") / pathlib.Path(f"{coords_path.stem.split('_nuc', 1)[0]}.czi")
-
-out_path = (
-    pathlib.Path("output/3D/")
-    / coords_path.stem.split("_nuc", 1)[0]
-    / pathlib.Path(f"{coords_path.stem}_boundary_points.txt")
-)
-
 use_gpu = True
+
+
+def make_cli() -> argparse.ArgumentParser:
+    def existing_npy(arg: str) -> pathlib.Path:
+        p = pathlib.Path(arg)
+        if not p.exists():
+            raise argparse.ArgumentTypeError(f"Voxel coordinate file not found: {arg}")
+        if p.suffix.lower() != ".npy":
+            raise argparse.ArgumentTypeError(f"File '{arg}' does not have a .npy extension.")
+        return p
+
+    def existing_czi(arg: str) -> pathlib.Path:
+        p = pathlib.Path(arg)
+        if not p.exists():
+            raise argparse.ArgumentTypeError(f"Image file not found: {arg}")
+        if p.suffix.lower() != ".czi":
+            raise argparse.ArgumentTypeError(f"File '{arg}' does not have a .czi extension.")
+        return p
+
+    def valid_folder(arg: str) -> pathlib.Path:
+        """
+        Validates that the provided argument is an existing writable folder.
+        """
+        folder = pathlib.Path(arg)
+        if folder.exists() and folder.is_dir():
+            return folder
+        raise NotADirectoryError(arg)
+
+    cli = argparse.ArgumentParser(
+        description="The script reads a TXT file of voxel index triplets (assumed to encode a binary mask of a certain "
+        "object, e.g., a cell nucleus) and a CZI image file. It outputs only the triplets that lie on the "
+        "structure boundary. Boundary coordinates are suitable for downstream tasks such as surface "
+        "approximation."
+    )
+
+    cli.add_argument(
+        "coords",
+        type=existing_npy,
+        help="Path to the .npy file containing voxel coordinates (N x 3) in (Z,Y,X) order.\n"
+        "These indexes can be used to define a binary mask.",
+    )
+
+    cli.add_argument(
+        "czi",
+        type=existing_czi,
+        help="Path to the .czi image from which the voxel coordinates originated.",
+    )
+
+    cli.add_argument(
+        "--output-folder",
+        type=valid_folder,
+        default=pathlib.Path.cwd(),
+        help="Path to the output folder, where results will be saved.\n"
+        "when not specified, the output will be saved in current working directory.",
+    )
+
+    return cli
 
 
 def load_nucleus_coords(path: pathlib.Path) -> NDArray:
@@ -70,11 +119,18 @@ def save_points(points: NDArray, out_path: pathlib.Path, fmt: str = "txt") -> No
 
 if __name__ == "__main__":
 
-    coords = load_nucleus_coords(coords_path)
-    img_arr, voxel_sizes = load_image_as_array(czi_path)
+    # Create the CLI parser
+    args = vars(make_cli().parse_args())
+
+    output_path = args["output_folder"] / args["coords"].stem.split("_nuc", 1)[0]
+    output_path.mkdir(parents=True, exist_ok=True)
+    output_path = output_path / pathlib.Path(f"{args["coords"].stem}_boundary_points.txt")
+
+    coords = load_nucleus_coords(args["coords"])
+    img_arr, voxel_sizes = load_image_as_array(args["czi"])
     label = coords_to_binary_label(coords, img_arr.shape)
     pts_vox = detect_boundary_points_from_label(label, use_gpu=use_gpu)
-    save_points(pts_vox, out_path)
+    save_points(pts_vox, output_path)
 
     # Optionally print a short summary (remove if you prefer no output)
-    print(f"Saved {pts_vox.shape[0]} boundary points to {out_path}")
+    print(f"Saved {pts_vox.shape[0]} boundary points to {output_path}")
