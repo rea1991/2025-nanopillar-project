@@ -90,7 +90,7 @@ def detect_boundary_points_from_label(label_arr: NDArray, use_gpu: bool = False)
     return coords
 
 
-def save_points(points: NDArray, out_path: pathlib.Path, fmt: str = "txt") -> None:
+def save_points(points: NDArray, out_path: pathlib.Path) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     np.savetxt(out_path, points, fmt="%d", delimiter=" ")
 
