@@ -20,14 +20,6 @@ def make_cli() -> argparse.ArgumentParser:
             raise argparse.ArgumentTypeError(f"File '{arg}' does not have a .npy extension.")
         return p
 
-    def existing_czi(arg: str) -> pathlib.Path:
-        p = pathlib.Path(arg)
-        if not p.exists():
-            raise argparse.ArgumentTypeError(f"Image file not found: {arg}")
-        if p.suffix.lower() != ".czi":
-            raise argparse.ArgumentTypeError(f"File '{arg}' does not have a .czi extension.")
-        return p
-
     def valid_folder(arg: str) -> pathlib.Path:
         """
         Validates that the provided argument is an existing writable folder.
@@ -39,8 +31,8 @@ def make_cli() -> argparse.ArgumentParser:
 
     cli = argparse.ArgumentParser(
         description="The script reads a TXT file of voxel index triplets (assumed to encode a binary mask of a certain "
-        "object, e.g., a cell nucleus) and a CZI image file. It outputs only the triplets that lie on the "
-        "structure boundary. Boundary coordinates are suitable for downstream tasks such as surface "
+        "object, e.g., a cell nucleus). It outputs only the triplets that lie on the structure boundary."
+        "Boundary coordinates are suitable for downstream tasks such as surface "
         "approximation."
     )
 
@@ -49,12 +41,6 @@ def make_cli() -> argparse.ArgumentParser:
         type=existing_npy,
         help="Path to the .npy file containing voxel coordinates (N x 3) in (Z,Y,X) order.\n"
         "These indexes can be used to define a binary mask.",
-    )
-
-    cli.add_argument(
-        "czi",
-        type=existing_czi,
-        help="Path to the .czi image from which the voxel coordinates originated.",
     )
 
     cli.add_argument(
@@ -75,21 +61,13 @@ def load_nucleus_coords(path: pathlib.Path) -> NDArray:
     return coords.astype(int)
 
 
-def load_image_as_array(czi_path: pathlib.Path) -> Tuple[NDArray, NDArray]:
-    if not czi_path.exists():
-        raise FileNotFoundError(f"CZI file not found: {czi_path}")
-    img = BioImage(str(czi_path), reader=bioio_czi.Reader)
-    img_arr = img.data[0, 0, :, :, :].astype(np.uint8)
-    voxel_sizes = np.array([img.physical_pixel_sizes.X, img.physical_pixel_sizes.Y, img.physical_pixel_sizes.Z])
-    return img_arr, voxel_sizes
-
-
-def coords_to_binary_label(coords: NDArray, shape: Tuple[int, int, int]) -> NDArray:
+def coords_to_binary_label(coords: NDArray) -> NDArray:
     """
-    Convert coords (N,3) to a binary label volume of given shape.
-    Assumes coords ordering is (Z, Y, X).
+    Convert coords (N,3) to a binary label (assumption: coords ordering is (Z, Y, X)).
     """
+    shape = tuple((np.max(coords, axis=0) + 1).tolist())
     label = np.zeros(shape)
+
     z, y, x = coords.T
     if ((z < 0) | (y < 0) | (x < 0) | (z >= shape[0]) | (y >= shape[1]) | (x >= shape[2])).any():
         raise IndexError("Some coordinates lie outside the target image shape.")
@@ -127,8 +105,7 @@ if __name__ == "__main__":
     output_path = output_path / pathlib.Path(f"{args["coords"].stem}_boundary_points.txt")
 
     coords = load_nucleus_coords(args["coords"])
-    img_arr, voxel_sizes = load_image_as_array(args["czi"])
-    label = coords_to_binary_label(coords, img_arr.shape)
+    label = coords_to_binary_label(coords)
     pts_vox = detect_boundary_points_from_label(label, use_gpu=use_gpu)
     save_points(pts_vox, output_path)
 
