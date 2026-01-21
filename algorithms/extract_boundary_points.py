@@ -1,11 +1,8 @@
 import argparse
 import pathlib
-from typing import Tuple
 
-import bioio_czi
 import numpy as np
 import pyclesperanto as cle
-from bioio import BioImage
 from numpy.typing import NDArray
 
 use_gpu = True
