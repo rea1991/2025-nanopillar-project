@@ -4,8 +4,11 @@ import pathlib
 from typing import Optional
 
 import numpy as np
+import pyclesperanto as cle
 import pymeshlab
 from numpy.typing import NDArray
+
+use_gpu = True
 
 
 def make_cli() -> argparse.ArgumentParser:
@@ -66,6 +69,40 @@ def load_coords(path: pathlib.Path, delimiter: Optional[str], dtype: Optional[st
     return np.loadtxt(path, delimiter=delimiter).astype(dtype=dtype)
 
 
+def coords_to_binary_label(coords: NDArray) -> NDArray:
+    """
+    Convert coords (N,3) to a binary label (assumption: coords ordering is (Z, Y, X)).
+    """
+    shape = tuple((np.max(coords, axis=0) + 1).tolist())
+    label = np.zeros(shape)
+
+    z, y, x = coords.T
+    if ((z < 0) | (y < 0) | (x < 0) | (z >= shape[0]) | (y >= shape[1]) | (x >= shape[2])).any():
+        raise IndexError("Some coordinates lie outside the target image shape.")
+    label[z, y, x] = 1
+    return label
+
+
+def detect_boundary_points_from_label(label_arr: NDArray, use_gpu: bool = False) -> NDArray:
+    """
+    Use pyclesperanto.detect_label_edges to find boundary voxels.
+    Returns coordinates as (N, 3) array with ordering (Z, Y, X).
+    """
+    if use_gpu:
+        label_cl = cle.push(label_arr)
+        edges_cl = cle.detect_label_edges(label_cl)
+        edges = cle.pull(edges_cl)
+    else:
+        edges = cle.detect_label_edges(label_arr)
+    coords = np.argwhere(edges > 0)
+    return coords
+
+
+def save_points(points: NDArray, out_path: pathlib.Path) -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savetxt(out_path, points, fmt="%d", delimiter=" ")
+
+
 if __name__ == "__main__":
 
     # Create the CLI parser
@@ -73,9 +110,15 @@ if __name__ == "__main__":
 
     setup_logging(logging.DEBUG if args["verbose"] else logging.INFO)
 
-    output_path = str(args["output_folder"] / pathlib.Path("surface"))
+    output_path = args["output_folder"] / pathlib.Path("surface")
 
-    pts = load_coords(args["coords"], delimiter=None, dtype="float")
+    # Load voxel coordinates representing the nucleus
+    pts = load_coords(args["coords"], delimiter=None, dtype="int")
+
+    # Extract boundary
+    binary_label = coords_to_binary_label(pts)
+    pts = detect_boundary_points_from_label(binary_label, use_gpu=use_gpu)
+    save_points(pts, args["output_folder"] / "boundary_voxels.txt")
 
     logging.info("Loaded points array shape: %s", pts.shape)
 
