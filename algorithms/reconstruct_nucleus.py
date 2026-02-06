@@ -1,18 +1,20 @@
 import argparse
 import logging
 import pathlib
+from typing import Optional
 
 import numpy as np
 import pymeshlab
+from numpy.typing import NDArray
 
 
 def make_cli() -> argparse.ArgumentParser:
-    def existing_txt(arg: str) -> pathlib.Path:
+    def existing_file(arg: str) -> pathlib.Path:
         p = pathlib.Path(arg)
         if not p.exists():
-            raise argparse.ArgumentTypeError(f"Txt file not found: {arg}")
-        if p.suffix.lower() != ".txt":
-            raise argparse.ArgumentTypeError(f"File '{arg}' does not have a .txt extension.")
+            raise argparse.ArgumentTypeError(f"Voxel coordinate file not found: {arg}")
+        if p.suffix.lower() not in (".npy", ".txt"):
+            raise argparse.ArgumentTypeError(f"File '{arg}' must have a .npy or .txt extension.")
         return p
 
     def valid_folder(arg: str) -> pathlib.Path:
@@ -32,8 +34,8 @@ def make_cli() -> argparse.ArgumentParser:
 
     cli.add_argument(
         "coords",
-        type=existing_txt,
-        help="Path to the .txt file containing boundary points (N x 3) in (Z,Y,X) order.",
+        type=existing_file,
+        help="Path to voxel coordinates in (Z,Y,X) order. Supported formats: .npy and .txt.",
     )
 
     cli.add_argument(
@@ -57,6 +59,13 @@ def setup_logging(level: int = logging.INFO) -> None:
     )
 
 
+def load_coords(path: pathlib.Path, delimiter: Optional[str], dtype: Optional[str]) -> NDArray:
+    suffix = path.suffix.lower()
+    if suffix == ".npy":
+        return np.load(path).astype(dtype=dtype)
+    return np.loadtxt(path, delimiter=delimiter).astype(dtype=dtype)
+
+
 if __name__ == "__main__":
 
     # Create the CLI parser
@@ -66,7 +75,8 @@ if __name__ == "__main__":
 
     output_path = str(args["output_folder"] / pathlib.Path("surface"))
 
-    pts = np.loadtxt(args["coords"], dtype=float)
+    pts = load_coords(args["coords"], delimiter=None, dtype="float")
+
     logging.info("Loaded points array shape: %s", pts.shape)
 
     # MeshSet class: https://pymeshlab.readthedocs.io/en/latest/classes/meshset.html
