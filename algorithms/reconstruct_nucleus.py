@@ -64,12 +64,7 @@ if __name__ == "__main__":
 
     setup_logging(logging.DEBUG if args["verbose"] else logging.INFO)
 
-    output_path_1 = str(
-        args["output_folder"] / pathlib.Path(f"{args["coords"].stem.split("_bound", 1)[0]}_surface1.ply")
-    )
-    output_path_2 = str(
-        args["output_folder"] / pathlib.Path(f"{args["coords"].stem.split("_bound", 1)[0]}_surface2.ply")
-    )
+    output_path = str(args["output_folder"] / pathlib.Path("surface"))
 
     pts = np.loadtxt(args["coords"], dtype=float)
     logging.info("Loaded points array shape: %s", pts.shape)
@@ -80,7 +75,6 @@ if __name__ == "__main__":
     ms = pymeshlab.MeshSet()
     ms.add_mesh(m)
 
-    # Surface 1
     k_neighbors = 10
     smooth_iter = 0
     logging.info("Computing normals (k=%d, smoothiter=%d)...", k_neighbors, smooth_iter)
@@ -90,20 +84,35 @@ if __name__ == "__main__":
     logging.info("Running screened Poisson surface reconstruction...")
     ms.generate_surface_reconstruction_screened_poisson()
     logging.info("Computing principal curvature directions per vertex...")
-    ms.compute_curvature_principal_directions_per_vertex(method=4, curvcolormethod=1)
-    logging.info("Saving output mesh to %s", output_path_1)
-    ms.save_current_mesh(output_path_1)
-
-    # Surface 2
-    logging.info("Inverting normals before reconstruction")
-    normals_m2 = normals_m1 * -1
-    m2 = pymeshlab.Mesh(vertex_matrix=pts, v_normals_matrix=normals_m2)
-    ms.add_mesh(m2)
-    logging.info("Running screened Poisson surface reconstruction...")
-    ms.generate_surface_reconstruction_screened_poisson()
-    logging.info("Computing principal curvature directions per vertex...")
-    ms.compute_curvature_principal_directions_per_vertex(method=4, curvcolormethod=1)
-    logging.info("Saving output mesh to %s", output_path_2)
-    ms.save_current_mesh(output_path_2)
-
+    # ms.compute_curvature_principal_directions_per_vertex(method=4, curvcolormethod=1)
+    ms.compute_curvature_principal_directions_per_vertex(
+        method=4, curvcolormethod=0, scale=pymeshlab.PercentageValue(2.5)
+    )
+    logging.info("Saving output mesh to %s", f"{output_path}-mean_curv.ply")
+    ms.save_current_mesh(f"{output_path}-mean_curv.ply")
+    ms.compute_curvature_principal_directions_per_vertex(
+        method=4, curvcolormethod=1, scale=pymeshlab.PercentageValue(2.5)
+    )
+    logging.info("Saving output mesh to %s", f"{output_path}-gauss_curv.ply")
+    ms.save_current_mesh(f"{output_path}-gauss_curv.ply")
+    ms.compute_curvature_principal_directions_per_vertex(
+        method=4, curvcolormethod=2, scale=pymeshlab.PercentageValue(2.5)
+    )
+    logging.info("Saving output mesh to %s", f"{output_path}-min_curv.ply")
+    ms.save_current_mesh(f"{output_path}-min_curv.ply")
+    ms.compute_curvature_principal_directions_per_vertex(
+        method=4, curvcolormethod=3, scale=pymeshlab.PercentageValue(2.5)
+    )
+    logging.info("Saving output mesh to %s", f"{output_path}-max_curv.ply")
+    ms.save_current_mesh(f"{output_path}-max_curv.ply")
+    ms.compute_curvature_principal_directions_per_vertex(
+        method=4, curvcolormethod=4, scale=pymeshlab.PercentageValue(2.5)
+    )
+    logging.info("Saving output mesh to %s", f"{output_path}-shape_index.ply")
+    ms.save_current_mesh(f"{output_path}-shape_index.ply")
+    ms.compute_curvature_principal_directions_per_vertex(
+        method=4, curvcolormethod=5, scale=pymeshlab.PercentageValue(2.5)
+    )
+    logging.info("Saving output mesh to %s", f"{output_path}-curvedness.ply")
+    ms.save_current_mesh(f"{output_path}-curvedness.ply")
     logging.info("Done.")
