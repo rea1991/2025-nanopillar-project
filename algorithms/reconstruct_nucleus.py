@@ -89,12 +89,22 @@ def detect_boundary_points_from_label(label_arr: NDArray, use_gpu: bool = False)
     Returns coordinates as (N, 3) array with ordering (Z, Y, X).
     """
     if use_gpu:
+        # Compute edges (object-side boundary)
         label_cl = cle.push(label_arr)
         edges_cl = cle.detect_label_edges(label_cl)
-        edges = cle.pull(edges_cl)
+
+        # Compute exterior shell: dilate object, subtract original
+        object_mask_cl = cle.greater_constant(label_cl, scalar=0)
+
+        # Ensure edges are restricted to object voxels (this removes any outside voxels)
+        interior_edges_cl = cle.binary_and(edges_cl, object_mask_cl)
+        interior_edges = cle.pull(interior_edges_cl)
+
     else:
         edges = cle.detect_label_edges(label_arr)
-    coords = np.argwhere(edges > 0)
+        object_mask = cle.greater_constant(label_arr, scalar=0)
+        interior_edges = cle.binary_and(edges, object_mask)
+    coords = np.argwhere(interior_edges > 0)
     return coords
 
 
@@ -117,14 +127,14 @@ if __name__ == "__main__":
 
     # Extract boundary
     binary_label = coords_to_binary_label(pts)
-    pts = detect_boundary_points_from_label(binary_label, use_gpu=use_gpu)
-    save_points(pts, args["output_folder"] / "boundary_voxels.txt")
+    bpts = detect_boundary_points_from_label(binary_label, use_gpu=use_gpu)
+    save_points(bpts, args["output_folder"] / "boundary_voxels.txt")
 
     logging.info("Loaded points array shape: %s", pts.shape)
 
     # MeshSet class: https://pymeshlab.readthedocs.io/en/latest/classes/meshset.html
     # Mesh class: https://pymeshlab.readthedocs.io/en/latest/classes/mesh.html#pmeshlab.Mesh
-    m = pymeshlab.Mesh(vertex_matrix=pts)
+    m = pymeshlab.Mesh(vertex_matrix=bpts)
     ms = pymeshlab.MeshSet()
     ms.add_mesh(m)
 
