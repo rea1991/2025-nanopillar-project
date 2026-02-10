@@ -1,7 +1,7 @@
 import argparse
 import logging
 import pathlib
-from typing import Optional
+from typing import Optional, Tuple, Union
 
 import numpy as np
 import pyclesperanto as cle
@@ -83,29 +83,46 @@ def coords_to_binary_label(coords: NDArray) -> NDArray:
     return label
 
 
-def detect_boundary_points_from_label(label_arr: NDArray, use_gpu: bool = False) -> NDArray:
+def detect_boundary_points_from_label(
+    label_arr: NDArray, return_interior: bool = False, use_gpu: bool = False
+) -> Union[NDArray, Tuple[NDArray, NDArray]]:
     """
     Use pyclesperanto.detect_label_edges to find boundary voxels.
-    Returns coordinates as (N, 3) array with ordering (Z, Y, X).
+    Optionally, interior voxels are also returned.
     """
     if use_gpu:
-        # Compute edges (object-side boundary)
+        # Push to GPU
         label_cl = cle.push(label_arr)
+
+        # Compute edges (object-side boundary)
         edges_cl = cle.detect_label_edges(label_cl)
 
         # Compute exterior shell: dilate object, subtract original
         object_mask_cl = cle.greater_constant(label_cl, scalar=0)
 
         # Ensure edges are restricted to object voxels (this removes any outside voxels)
-        interior_edges_cl = cle.binary_and(edges_cl, object_mask_cl)
-        interior_edges = cle.pull(interior_edges_cl)
+        boundary_cl = cle.binary_and(edges_cl, object_mask_cl)
+
+        # Interior (object without boundary) = object_mask AND (NOT boundary)
+        not_boundary_cl = cle.binary_not(boundary_cl)
+        interior_mask_cl = cle.binary_and(object_mask_cl, not_boundary_cl)
+
+        # Pull results back to host
+        boundary = cle.pull(boundary_cl)
+        interior_mask = cle.pull(interior_mask_cl)
 
     else:
         edges = cle.detect_label_edges(label_arr)
         object_mask = cle.greater_constant(label_arr, scalar=0)
-        interior_edges = cle.binary_and(edges, object_mask)
-    coords = np.argwhere(interior_edges > 0)
-    return coords
+        boundary = cle.binary_and(edges, object_mask)
+        interior_mask = object_mask & (boundary == 0)
+    boundary_coords = np.argwhere(boundary > 0)
+
+    if return_interior:
+        interior_coords = np.argwhere(interior_mask > 0)
+        return boundary_coords, interior_coords
+
+    return boundary_coords
 
 
 def save_points(points: NDArray, out_path: pathlib.Path) -> None:
@@ -127,8 +144,10 @@ if __name__ == "__main__":
 
     # Extract boundary
     binary_label = coords_to_binary_label(pts)
-    bpts = detect_boundary_points_from_label(binary_label, use_gpu=use_gpu)
+    bpts, ipts = detect_boundary_points_from_label(binary_label, return_interior=True, use_gpu=use_gpu)
+    save_points(pts, args["output_folder"] / "original_voxels.txt")
     save_points(bpts, args["output_folder"] / "boundary_voxels.txt")
+    save_points(ipts, args["output_folder"] / "interior_voxels.txt")
 
     logging.info("Loaded points array shape: %s", pts.shape)
 
