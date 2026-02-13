@@ -15,7 +15,7 @@ def make_cli() -> argparse.ArgumentParser:
     def existing_file(arg: str) -> pathlib.Path:
         p = pathlib.Path(arg)
         if not p.exists():
-            raise argparse.ArgumentTypeError(f"Voxel coordinate file not found: {arg}")
+            raise argparse.ArgumentTypeError(f"Coordinate file not found: {arg}")
         if p.suffix.lower() not in (".npy", ".txt"):
             raise argparse.ArgumentTypeError(f"File '{arg}' must have a .npy or .txt extension.")
         return p
@@ -38,7 +38,7 @@ def make_cli() -> argparse.ArgumentParser:
     cli.add_argument(
         "coords",
         type=existing_file,
-        help="Path to voxel coordinates in (Z,Y,X) order. Supported formats: .npy and .txt.",
+        help="Path to the coordinate file, with columns in (Z,Y,X) order. Supported formats: .npy and .txt.",
     )
 
     cli.add_argument(
@@ -139,11 +139,23 @@ if __name__ == "__main__":
 
     output_path = args["output_folder"] / pathlib.Path("surface")
 
-    # Load voxel coordinates representing the nucleus
-    pts = load_coords(args["coords"], delimiter=None, dtype="int")
+    # Load triplets of coordinates representing the nucleus
+    pts = load_coords(args["coords"], delimiter=None, dtype="float")
+
+    # Compute voxel indices
+    pts_mins = pts.min(axis=0)
+    pts_step_sizes = np.array(
+        [
+            np.unique(pts[:, 0])[1] - np.unique(pts[:, 0])[0],
+            np.unique(pts[:, 1])[1] - np.unique(pts[:, 1])[0],
+            np.unique(pts[:, 2])[1] - np.unique(pts[:, 2])[0],
+        ]
+    )
+
+    pts_ids = ((pts - pts_mins) / pts_step_sizes).astype(int)
 
     # Extract boundary
-    binary_label = coords_to_binary_label(pts)
+    binary_label = coords_to_binary_label(pts_ids)
     bpts, ipts = detect_boundary_points_from_label(binary_label, return_interior=True, use_gpu=use_gpu)
     save_points(pts, args["output_folder"] / "original_voxels.txt")
     save_points(bpts, args["output_folder"] / "boundary_voxels.txt")
