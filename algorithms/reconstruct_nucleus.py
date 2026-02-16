@@ -7,6 +7,7 @@ import numpy as np
 import pyclesperanto as cle
 import pymeshlab
 from numpy.typing import NDArray
+from scipy.spatial import cKDTree
 
 use_gpu = True
 
@@ -130,6 +131,74 @@ def save_points(points: NDArray, out_path: pathlib.Path) -> None:
     np.savetxt(out_path, points, fmt="%d", delimiter=" ")
 
 
+def orient_normals_using_interior_points(
+    ms: pymeshlab.MeshSet, interior_points: NDArray[float], k_nearest: int = 1, use_mean_of_k: bool = False
+) -> pymeshlab.MeshSet:
+    """
+    Orient vertex normals of the current mesh in `ms` so they point outward using known interior points.
+
+    For each vertex S with normal n, we locate nearby interior point(s), denoted here by I, and compute
+    v = I - S (which points inward). If dot(n, v) > 0 the normal points inward and is flipped.
+
+    Parameters
+    ----------
+    ms: pymeshlab.MeshSet
+        MeshSet whose current mesh is the point cloud with computed normals. You must call
+        ms.compute_normal_for_point_clouds(...) before calling this.
+    interior_points: NDArray[float]
+        (M,3) array of points known to be inside the shape.
+    k_nearest: int
+        Number of nearest interior points to query for each surface vertex.
+    use_mean_of_k: bool
+        If True, it averages the k nearest interior points for each surface vertex before computing the
+        vector-to-interior. If False, it uses only the single nearest among the k queried.
+
+    Returns
+    -------
+    pymeshlab.MeshSet
+        MeshSet whose current mesh is the original point cloud with corrected normals
+    """
+    mesh = ms.current_mesh()
+    verts = mesh.vertex_matrix()
+    normals = mesh.vertex_normal_matrix()
+    oriented = normals.copy()
+
+    # Build an index into the set of input points
+    tree = cKDTree(interior_points)
+
+    if k_nearest == 1 and not use_mean_of_k:
+        dists, idxs = tree.query(verts, k=1)
+        nearest_interior = interior_points[idxs]
+    else:
+        # Query k_nearest, then average (if requested) or pick the single nearest
+        k = max(1, k_nearest)
+        dists, idxs = tree.query(verts, k=k)
+        # If k==1 shapes differ; force consistent shapes
+        if k == 1:
+            idxs = idxs.reshape(-1, 1)
+        if use_mean_of_k:
+            nearest_interior = interior_points[idxs].mean(axis=1)
+        else:
+            # Take the nearest among the k (first column)
+            nearest_interior = interior_points[idxs[:, 0]]
+
+    vec_to_interior = nearest_interior - verts  # points inward
+
+    # Compute dot product between current normals and vec_to_interior
+    dots = np.einsum("ij,ij->i", oriented, vec_to_interior)
+
+    # Find which normals to flip and perform the flip
+    flip_mask = dots > 0.0
+    oriented[flip_mask] *= -1.0
+
+    # Delete current mesh and define a new mesh with the original point cloud but corrected normals
+    new_mesh = pymeshlab.Mesh(vertex_matrix=verts, v_normals_matrix=oriented)
+    ms.delete_current_mesh()
+    ms.add_mesh(new_mesh)
+
+    return ms
+
+
 if __name__ == "__main__":
 
     # Create the CLI parser
@@ -151,7 +220,6 @@ if __name__ == "__main__":
             np.unique(pts[:, 2])[1] - np.unique(pts[:, 2])[0],
         ]
     )
-
     pts_ids = ((pts - pts_mins) / pts_step_sizes).astype(int)
 
     # Extract boundary
@@ -174,6 +242,7 @@ if __name__ == "__main__":
     logging.info("Computing normals (k=%d, smoothiter=%d)...", k_neighbors, smooth_iter)
     ms.compute_normal_for_point_clouds(k=k_neighbors, smoothiter=smooth_iter)
     normals_m1 = ms.current_mesh().vertex_normal_matrix()
+    ms = orient_normals_using_interior_points(ms, ipts, k_nearest=1, use_mean_of_k=True)
     logging.debug("Normals shape: %s", normals_m1.shape)
     logging.info("Running screened Poisson surface reconstruction...")
     ms.generate_surface_reconstruction_screened_poisson()
