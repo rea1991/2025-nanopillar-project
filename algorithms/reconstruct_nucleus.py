@@ -126,11 +126,6 @@ def detect_boundary_points_from_label(
     return boundary_coords
 
 
-def save_points(points: NDArray, out_path: pathlib.Path) -> None:
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    np.savetxt(out_path, points, fmt="%d", delimiter=" ")
-
-
 def orient_normals_using_interior_points(
     ms: pymeshlab.MeshSet, interior_points: NDArray[float], k_nearest: int = 1, use_mean_of_k: bool = False
 ) -> pymeshlab.MeshSet:
@@ -199,6 +194,11 @@ def orient_normals_using_interior_points(
     return ms
 
 
+def save_points(points: NDArray, out_path: pathlib.Path, fmt: str) -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savetxt(out_path, points, fmt=fmt, delimiter=" ")
+
+
 if __name__ == "__main__":
 
     # Create the CLI parser
@@ -225,10 +225,11 @@ if __name__ == "__main__":
     # Extract boundary
     binary_label = coords_to_binary_label(pts_ids)
     bpts, ipts = detect_boundary_points_from_label(binary_label, return_interior=True, use_gpu=use_gpu)
-    save_points(pts, args["output_folder"] / "original_voxels.txt")
-    save_points(bpts, args["output_folder"] / "boundary_voxels.txt")
-    save_points(ipts, args["output_folder"] / "interior_voxels.txt")
 
+    # Save resulting points
+    save_points(pts, args["output_folder"] / "original_pts.txt", fmt="%f")
+    save_points(bpts, args["output_folder"] / "boundary_pts.txt", fmt="%f")
+    save_points(ipts, args["output_folder"] / "interior_pts.txt", fmt="%f")
     logging.info("Loaded points array shape: %s", pts.shape)
 
     # MeshSet class: https://pymeshlab.readthedocs.io/en/latest/classes/meshset.html
