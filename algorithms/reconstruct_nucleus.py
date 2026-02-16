@@ -376,6 +376,8 @@ if __name__ == "__main__":
     if args["apply_surface_subdivision"]:
         ms.meshing_surface_subdivision_catmull_clark()
         save_points(ms.current_mesh().vertex_matrix(), args["output_folder"] / "boundary_pts_resampled.txt", fmt="%f")
+    logging.info("Saving output mesh to %s", f"{output_path}ply")
+    ms.save_current_mesh(f"{output_path}.ply")
     logging.info("Computing principal curvature directions per vertex...")
     # ms.compute_curvature_principal_directions_per_vertex(method=4, curvcolormethod=1)
     ms.compute_curvature_principal_directions_per_vertex(
