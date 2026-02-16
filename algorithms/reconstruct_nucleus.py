@@ -30,6 +30,12 @@ def make_cli() -> argparse.ArgumentParser:
             return folder
         raise NotADirectoryError(arg)
 
+    def _positive_float(arg) -> float:
+        if (n := float(arg)) > 0:
+            return n
+
+        raise argparse.ArgumentTypeError("Not a positive float")
+
     cli = argparse.ArgumentParser(
         description="The script reads a TXT file of triplets (assumed to represent boundary points of a certain "
         "object, e.g., a cell nucleus). It outputs two surface approximations, corresponding to the two orientations "
@@ -48,6 +54,15 @@ def make_cli() -> argparse.ArgumentParser:
         default=pathlib.Path.cwd(),
         help="Path to the output folder, where results will be saved.\n"
         "when not specified, the output will be saved in current working directory.",
+    )
+
+    cli.add_argument(
+        "--merge-close-vertices-thresh",
+        type=_positive_float,
+        default=None,
+        help="Merge together all the vertices that are nearer than the specified threshold PRIOR to surface "
+        "approximation (default: merging is not applied). The threshold is a percentage and it is the same used "
+        " by the pymeshlab's method `meshing_merge_close_vertices`. ",
     )
 
     cli.add_argument("--verbose", default=False, action="store_true", help="Verbose logging (DEBUG)")
@@ -339,6 +354,8 @@ if __name__ == "__main__":
     m = pymeshlab.Mesh(vertex_matrix=bpts)
     ms = pymeshlab.MeshSet()
     ms.add_mesh(m)
+    if args["merge_close_vertices_thresh"]:
+        ms.meshing_merge_close_vertices(threshold=pymeshlab.PercentageValue(args["merge_close_vertices_thresh"]))
 
     k_neighbors = 10
     smooth_iter = 0
