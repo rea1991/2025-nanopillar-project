@@ -199,6 +199,83 @@ def save_points(points: NDArray, out_path: pathlib.Path, fmt: str) -> None:
     np.savetxt(out_path, points, fmt=fmt, delimiter=" ")
 
 
+def fill_missing_z_slices(
+    pts: NDArray[float], pts_ids: NDArray[int], pts_step_sizes: NDArray[float]
+) -> Tuple[NDArray[float], NDArray[int]]:
+    """
+    Fill missing integer z-slices in a structured point cloud / grid.
+
+    Parameters
+    ----------
+    pts: NDArray[float]
+        Point coordinates, (N, 3) array.
+    pts_ids: NDArray[int]
+        Integer indices (z, y, x) for each point.
+    pts_step_sizes: NDArray[float]
+        Step size along each axis; pts_step_sizes[0] is the z-step.
+
+    Returns
+    -------
+    pts_filled: NDArray[float]
+        Coordinates with missing z-slices filled.
+    pts_ids_filled: NDArray[int]
+        Indices with missing z-slices filled.
+    """
+    if pts_ids.size == 0:
+        return pts.copy(), pts_ids.copy()
+
+    # Find missing z-slices
+    z_ids = pts_ids[:, 0].astype(int)
+    unique_z = np.unique(z_ids)
+    z_min, z_max = unique_z[0], unique_z[-1]
+    full_z = np.arange(z_min, z_max + 1, dtype=int)
+    missing_z = np.setdiff1d(full_z, unique_z)
+
+    # Add missing z-slices
+    pts_filled = pts.copy()
+    pts_ids_filled = pts_ids.copy()
+    if missing_z.size > 0:
+        # For each missing z, use the previous existing z layer
+        existing_z = np.unique(z_ids)
+        insert_pos = np.searchsorted(existing_z, missing_z)
+        prev_idx = insert_pos - 1
+        prev_z_for_missing = existing_z[prev_idx]
+
+        new_pts_list = []
+        new_ids_list = []
+        for mz, pz in zip(missing_z, prev_z_for_missing):
+            # Select rows of the previous layer
+            mask_prev = pts_ids[:, 0] == pz
+            prev_ids = pts_ids[mask_prev]
+            prev_pts = pts[mask_prev]
+
+            # New indices: same (x,y) indices, z index = missing z
+            new_ids = prev_ids.copy()
+            new_ids[:, 0] = mz
+
+            # Shift coordinates by one step along axis 0 (z)
+            # since mz = pz + 1, mz - pz = 1, but to be general we use (mz - pz)
+            dz = (mz - pz) * pts_step_sizes[0]
+            new_pts = prev_pts.copy()
+            new_pts[:, 0] = prev_pts[:, 0] + dz
+            new_ids_list.append(new_ids)
+            new_pts_list.append(new_pts)
+
+        if new_ids_list:
+            new_ids_all = np.vstack(new_ids_list)
+            new_pts_all = np.vstack(new_pts_list)
+
+            pts_ids_filled = np.vstack([pts_ids_filled, new_ids_all])
+            pts_filled = np.vstack([pts_filled, new_pts_all])
+
+            # Sort by z index (and optionally by other axes)
+            sort_idx = np.lexsort((pts_ids_filled[:, 2], pts_ids_filled[:, 1], pts_ids_filled[:, 0]))
+            pts_ids_filled = pts_ids_filled[sort_idx]
+            pts_filled = pts_filled[sort_idx]
+
+    return pts_filled, pts_ids_filled
+
+
 if __name__ == "__main__":
 
     # Create the CLI parser
@@ -221,6 +298,9 @@ if __name__ == "__main__":
         ]
     )
     pts_ids = ((pts - pts_mins) / pts_step_sizes).astype(int)
+
+    # Recover possible missing z-slices
+    pts, pts_ids = fill_missing_z_slices(pts, pts_ids, pts_step_sizes)
 
     # Extract boundary
     binary_label = coords_to_binary_label(pts_ids)
