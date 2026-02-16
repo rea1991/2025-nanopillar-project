@@ -65,6 +65,13 @@ def make_cli() -> argparse.ArgumentParser:
         " by the pymeshlab's method `meshing_merge_close_vertices`. ",
     )
 
+    cli.add_argument(
+        "--apply-surface-subdivision",
+        action="store_true",
+        default=False,
+        help="Apply the Catmull-Clark Subdivision Surfaces (default: %(default)s).",
+    )
+
     cli.add_argument("--verbose", default=False, action="store_true", help="Verbose logging (DEBUG)")
 
     return cli
@@ -296,7 +303,7 @@ if __name__ == "__main__":
     # Create the CLI parser
     args = vars(make_cli().parse_args())
 
-    setup_logging(logging.DEBUG if args["verbose"] else logging.INFO)
+    setup_logging(logging.DEBUG if args["verbose"] else logging.INFO)  # TODO implement more extensively or remove
 
     output_path = args["output_folder"] / pathlib.Path("surface")
 
@@ -366,6 +373,9 @@ if __name__ == "__main__":
     logging.debug("Normals shape: %s", normals_m1.shape)
     logging.info("Running screened Poisson surface reconstruction...")
     ms.generate_surface_reconstruction_screened_poisson()
+    if args["apply_surface_subdivision"]:
+        ms.meshing_surface_subdivision_catmull_clark()
+        save_points(ms.current_mesh().vertex_matrix(), args["output_folder"] / "boundary_pts_resampled.txt", fmt="%f")
     logging.info("Computing principal curvature directions per vertex...")
     # ms.compute_curvature_principal_directions_per_vertex(method=4, curvcolormethod=1)
     ms.compute_curvature_principal_directions_per_vertex(
