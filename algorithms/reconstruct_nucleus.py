@@ -304,7 +304,29 @@ if __name__ == "__main__":
 
     # Extract boundary
     binary_label = coords_to_binary_label(pts_ids)
-    bpts, ipts = detect_boundary_points_from_label(binary_label, return_interior=True, use_gpu=use_gpu)
+    bpts_ids, ipts_ids = detect_boundary_points_from_label(binary_label, return_interior=True, use_gpu=use_gpu)
+    # Find indices of boundary point indices in original array
+    pts_ids = np.ascontiguousarray(pts_ids)  # ensure C-contiguous layout
+    bpts_ids = np.ascontiguousarray(bpts_ids)  # ensure C-contiguous layout
+    ipts_ids = np.ascontiguousarray(ipts_ids)  # ensure C-contiguous layout
+    # Create a structured dtype that packs (x, y, z) into a single "scalar" field
+    pts_ids_dtype = np.dtype([("x", pts_ids.dtype), ("y", pts_ids.dtype), ("z", pts_ids.dtype)])
+    # View each 3D point as one structured element
+    pts_ids_view = pts_ids.view(pts_ids_dtype).ravel()
+    bpts_ids_view = bpts_ids.view(pts_ids_dtype).ravel()
+    ipts_ids_view = ipts_ids.view(pts_ids_dtype).ravel()
+    # Sort pts_ids_view and keep track of the permutation to map back to original indices
+    order = np.argsort(pts_ids_view)
+    sorted_pts_ids_view = pts_ids_view[order]
+    # For each boundary (resp. interior) point, find its position in the sorted full array
+    bpos_in_sorted = np.searchsorted(sorted_pts_ids_view, bpts_ids_view)
+    ipos_in_sorted = np.searchsorted(sorted_pts_ids_view, ipts_ids_view)
+    # Map positions in the sorted array back to indices in the original pts_ids
+    indices_bpts_in_pts = order[bpos_in_sorted]
+    indices_ipts_in_pts = order[ipos_in_sorted]
+    # Extract boundary and interior points from original array
+    bpts = pts[indices_bpts_in_pts, :]
+    ipts = pts[indices_ipts_in_pts, :]
 
     # Save resulting points
     save_points(pts, args["output_folder"] / "original_pts.txt", fmt="%f")
