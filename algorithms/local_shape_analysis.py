@@ -1,0 +1,473 @@
+import matplotlib
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.cm import ScalarMappable
+from matplotlib.colors import LinearSegmentedColormap, Normalize
+
+matplotlib.use("TkAgg")  # plot in top-left corner
+import pymeshlab
+from numpy.typing import NDArray
+from scipy.spatial import cKDTree
+
+
+def points_within_epsilon(p1: NDArray[float], p2: NDArray[float], epsilon: float) -> NDArray[int]:
+    """
+    Return a boolean mask indicating which points in A lie within distance epsilon of any point in B.
+
+    Parameters
+    ----------
+    p1: NDArray[float]
+        Array of 3D points
+    p2: NDArray[float]
+        Array of 3D points
+    epsilon : float
+        Distance threshold. A point in p1 is considered "in" p2 if its Euclidean distance
+        to any point in p2 is <= epsilon.
+
+    Returns
+    -------
+    NDArray[bool]
+        Boolean mask where True means the corresponding point in p1 has at least
+        one neighbor in p2 within distance epsilon.
+    """
+
+    assert p1.ndim == 2 and p1.shape[1] == 3
+    assert p2.ndim == 2 and p2.shape[1] == 3
+
+    if len(p1) == 0:
+        return np.zeros(len(p1), dtype=bool)  # nothing in B => no matches
+
+    # kd-tree for quick nearest-neighbor lookup
+    tree = cKDTree(p2)
+
+    # Find all points in A within distance r of point(s) B
+    neighbors = tree.query_ball_point(p1, r=epsilon, return_length=False)  # list of lists
+
+    return np.array([len(nb) > 0 for nb in neighbors], dtype=bool)
+
+
+def project_neighborhood(verts_in_roi, cols_in, roi_length, roi_height, npix_x=10, npix_y=10, fill_value=(-1, -1, -1)):
+
+    cols = np.asarray(cols_in, dtype=float)
+    assert verts_in_roi.shape[0] == cols.shape[0]
+    assert cols.shape[1] >= 3
+
+    cols = cols[:, :3]
+
+    # pixel size
+    px_size_x = roi_length / float(npix_x)
+    px_size_y = roi_height / float(npix_y)
+
+    # Continuous pixel coordinates (0..n)
+    p_x = verts_in_roi[:, 2] / px_size_x  # in [0, npix_x)
+    p_y = verts_in_roi[:, 1] / px_size_y  # in [0, npix_y)
+
+    # nearest pixel index: round(coord - 0.5)
+    ix = np.round(p_x - 0.5).astype(int)
+    iy = np.round(p_y - 0.5).astype(int)
+
+    # clip to valid indices (handles boundary)
+    ix = np.clip(ix, 0, npix_x - 1)
+    iy = np.clip(iy, 0, npix_y - 1)
+
+    # flatten indexing
+    flat_idx = iy * npix_x + ix
+    flat_counts = np.zeros(npix_x * npix_y, dtype=int)
+    np.add.at(flat_counts, flat_idx, 1)
+
+    flat_sums = np.zeros((npix_x * npix_y, 3), dtype=float)
+    for c in range(3):
+        np.add.at(flat_sums[:, c], flat_idx, cols[:, c])
+
+    counts = flat_counts.reshape(npix_y, npix_x)
+    sums = flat_sums.reshape(npix_y, npix_x, 3)
+
+    img = np.zeros_like(sums)
+    nonzero = counts > 0
+    img[nonzero] = sums[nonzero] / counts[nonzero, None]
+
+    fv = np.asarray(fill_value, dtype=float)
+    if fv.shape == ():
+        fv = np.full((3,), fv)
+    img[~nonzero] = fv
+
+    import cv2
+
+    mask = np.all(img == -1, axis=2).astype("uint8")
+
+    # convert -1 to 0 for OpenCV input (or any placeholder); inpaint uses mask to fill
+    img_input = img.copy()
+    img_input = (img_input * 255.0).round().astype("uint8")
+
+    # inpaint (TELEA or NS), returns uint8
+    inpainted = cv2.inpaint(img_input, mask, inpaintRadius=1, flags=cv2.INPAINT_TELEA)
+    inpainted = inpainted.astype("float32") / 255.0
+    img = inpainted
+
+    return img, counts
+
+
+def is_p2_surrounded_by_p1_binned(p1, p2, band_width=5.0, pad=0.0, bins=8, min_per_bin=1):
+    """
+    bins: number of segments to split each side into
+    min_per_bin: minimum number of points required per bin to consider that bin covered
+    """
+    xmin, ymin = p2.min(axis=0)
+    xmax, ymax = p2.max(axis=0)
+    results = {}
+
+    # Helper to check bins along an interval
+    def check_bins(interval_start, interval_end, axis_fixed, fixed_val):
+        edges = np.linspace(interval_start, interval_end, bins + 1)
+        bin_covered = np.zeros(bins, dtype=bool)
+        for i in range(bins):
+            v0, v1 = edges[i], edges[i + 1]
+            if axis_fixed == 0:
+                # fixed x position (left or right), variable y in [v0-pad, v1+pad]
+                mask = (
+                    (p1[:, 0] >= fixed_val[0])
+                    & (p1[:, 0] <= fixed_val[1])
+                    & (p1[:, 1] >= v0 - pad)
+                    & (p1[:, 1] <= v1 + pad)
+                )
+            else:
+                # fixed y position (top or bottom), variable x in [v0-pad, v1+pad]
+                mask = (
+                    (p1[:, 1] >= fixed_val[0])
+                    & (p1[:, 1] <= fixed_val[1])
+                    & (p1[:, 0] >= v0 - pad)
+                    & (p1[:, 0] <= v1 + pad)
+                )
+            # but we also require closeness to the side within band_width:
+            if axis_fixed == 0:
+                # fixed x band; fixed_val gives [x_min_band, x_max_band]
+                pass  # mask already included band in x
+            # mark covered if enough points
+            bin_covered[i] = mask.sum() >= min_per_bin
+        return bin_covered.all()
+
+    # left: x in [xmin - band_width, xmin), y in [ymin, ymax]
+    results["left"] = check_bins(ymin, ymax, axis_fixed=0, fixed_val=(xmin - band_width, xmin))
+    results["right"] = check_bins(ymin, ymax, axis_fixed=0, fixed_val=(xmax, xmax + band_width))
+    results["bottom"] = check_bins(xmin, xmax, axis_fixed=1, fixed_val=(ymin - band_width, ymin))
+    results["top"] = check_bins(xmin, xmax, axis_fixed=1, fixed_val=(ymax, ymax + band_width))
+
+    results["surrounded"] = all(results[s] for s in ("left", "right", "top", "bottom"))
+    return results
+
+
+def projected_local_neighborhood(
+    verts: NDArray[float],
+    verts_cols: NDArray[float],
+    p: NDArray[float],
+    l: float,
+    h: float,
+    w: float,
+    npix_x: int,
+    npix_y: int,
+    generate_plot: bool = False,
+) -> NDArray[float] | None:
+    verts_cnt = verts - p
+
+    # Boolean mask of points inside the parallelepiped (inclusive)
+    mask = (np.abs(verts_cnt[:, 2]) <= l / 2) & (np.abs(verts_cnt[:, 1]) <= h / 2) & (np.abs(verts_cnt[:, 0]) <= w / 2)
+    verts_in_roi = verts[mask]
+
+    if verts_in_roi.size == 0:
+        return None
+
+    # Slicing + translation of the spatial coordinates to the first quadrant
+    verts_cnt_in_roi = verts_cnt[mask] + np.array([0, h / 2, l / 2])
+    verts_cols_in_roi = verts_cols[mask]
+
+    # Avoid getting neighborhoods too close to the "boundary" of the nucleus
+    res = is_p2_surrounded_by_p1_binned(
+        p1=verts[:, 1:], p2=verts_in_roi[:, 1:], band_width=5.0, bins=5, pad=0.0, min_per_bin=1000
+    )
+    print(f"{res=}")
+    print(f"{verts_in_roi.shape=}")
+    print(f"{verts.shape=}")
+
+    if not res.get("surrounded", True):
+        return None
+    # Perform projection
+    else:
+        # img, counts = points_to_image(verts_x_cnt_in, verts_y_cnt_in, verts_cols_in, L=5, fill_value=(0, 0, 0),)
+        img, counts = project_neighborhood(
+            verts_cnt_in_roi, verts_cols_in_roi, l, h, npix_x=npix_x, npix_y=npix_y, fill_value=(-1, -1, -1)
+        )
+        img = np.flipud(img)
+
+        # Optional plot
+        if generate_plot:
+            fig, axes = plt.subplots(1, 2, figsize=(8, 6))
+            ax0, ax1 = axes
+
+            # Scatterplot
+            ax0.scatter(verts[:, 2], verts[:, 1], color="red", s=0.05, label="verts", alpha=0.25)
+            ax0.scatter(verts_in_roi[:, 2], verts_in_roi[:, 1], color="green", s=1, alpha=0.5, label="patch")
+            ax0.scatter(pillar[:, 2], pillar[:, 1], color="blue", s=8, label="pillar")
+            ax0.scatter(p[2], p[1], color="black", s=5, label="centroid")
+
+            ax0.set_xlabel("x")
+            ax0.set_ylabel("y")
+            ax0.set_title("2D scatter plot")
+            ax0.grid(True)
+            ax0.axis("equal")
+            ax0.legend(loc="best")
+
+            # Projection
+            img1 = ax1.imshow(img, interpolation="nearest")
+            ax1.set_title("Projection")
+            ax1.axis("off")  # hide pixel axes; remove if you want them visible
+            norm = Normalize(vmin=verts_curvs.min(), vmax=verts_curvs.max())
+            mappable = ScalarMappable(norm=norm, cmap=meshlab_cmap)
+            cbar = plt.colorbar(mappable, ax=ax1)
+            cbar.set_label("Scalar values")
+
+            plt.tight_layout()
+
+            # # Plot in top-left corner:
+            # manager = plt.get_current_fig_manager()
+            # manager.window.wm_geometry("+0+0")  # top-left
+            # plt.show()
+            #
+            # # Plot: round pillars vs. away pillars
+            # fig, ax = plt.subplots(1, 1, figsize=(5, 5))
+            # ax.imshow(img, interpolation='nearest')
+            # ax.axis('off')  # hide pixel axes; remove if you want them visible
+            plt.show()
+        return img
+
+
+if __name__ == "__main__":
+
+    # Input file
+    date = "250911"
+    experiment = "p5"
+    sample_code = "s2"
+    pillar_height = "1600nm"
+    pitch = "4um"
+    nuc = "nuc2"
+    image_number = "4"
+
+    # 250911_HeLaHp1_s2_p5_1600nm_4umpitch_4/nuc2
+
+    # Region for projection
+    roi_length = 1.5
+    roi_height = 1.5
+    roi_width = 3
+    npix_x = 100
+    npix_y = 100
+
+    # Verbosity
+    verbose_plotting = True
+
+    # Create a ScalarMappable for the colorbar
+    meshlab_cmap = LinearSegmentedColormap.from_list(
+        "meshlab_curvature",
+        [
+            (0.0, (0.0, 0.0, 1.0)),  # blue
+            (0.25, (0.0, 1.0, 1.0)),  # cyan
+            (0.5, (0.0, 1.0, 0.0)),  # green
+            (0.75, (1.0, 1.0, 0.0)),  # yellow
+            (1.0, (1.0, 0.0, 0.0)),  # red
+        ],
+        N=256,
+    )
+
+    # Load mesh
+    mesh_set = pymeshlab.MeshSet()
+    # filename_prefix = f"{date}_HeLaHp1_{sample_code}_{experiment}_{pillar_height}_{pitch}pitch_{image_number}"
+    # mesh_set.load_new_mesh(''
+    #                        f'output/NTNU/reconstruction/{filename_prefix}/{nuc}/surface-mean_curv.ply')
+    # mesh = mesh_set.current_mesh()
+    #
+    # # Load pillar coordinates
+    # pillars_coords = np.load(f'/Users/andreraf/Library/CloudStorage/Dropbox-UiO/Andrea Raffo/'
+    #                          f'2025-bio-image-analysis/NTNU_images/Coordinates_segmentation/'
+    #                          f'Selected_nuclei_pillar_coordinates/coordinate_files/voxel_coordinates/'
+    #                          f'{pitch}pitch/pillars/'
+    #                          f'{filename_prefix}_{nuc}_pillar_voxel_coords.npz')
+
+    filename_prefix = f"{date}_HeLaHp1_{sample_code}_{experiment}_{pillar_height}_{pitch}pitch_{image_number}"
+    mesh_set.load_new_mesh("" f"output/NTNU/reconstruction/{filename_prefix}/{nuc}/surface-mean_curv.ply")
+    mesh = mesh_set.current_mesh()
+
+    # Load pillar coordinates
+    pillars_coords = np.load(
+        f"/Users/andreraf/Library/CloudStorage/Dropbox-UiO/Andrea Raffo/"
+        f"2025-bio-image-analysis/NTNU_images/Coordinates_segmentation/"
+        f"Selected_nuclei_pillar_coordinates/coordinate_files/physical_coordinates/"
+        f"{pitch}pitch/pillars/"
+        f"{filename_prefix}_{nuc}_pillar_physical_coords.npz"
+    )
+
+    # Extract vertices, faces, and attributes
+    verts = np.array(mesh.vertex_matrix())
+    faces = np.array(mesh.face_matrix())
+    verts_cols = np.array(mesh.vertex_color_matrix()) if hasattr(mesh, "vertex_color_matrix") else None
+    verts_curvs = mesh.vertex_scalar_array()
+
+    # List of projections
+    nb_projs = []
+
+    # Loop over pillars
+    pillars = None
+    pillars_barycenters = None
+    verts_near_pillars = None
+    for key in pillars_coords.files:
+
+        # Current pillar
+        pillar = pillars_coords[key]
+
+        # Find vertices close to the current pillar than a certain distance
+        mask = points_within_epsilon(p1=verts, p2=pillar, epsilon=1)
+        verts_near_pillar = verts[mask]
+        # curvs_near_pillar = verts_curvs[mask]
+
+        # Store these vertices in an overall list:
+        verts_near_pillars = (
+            np.vstack((verts_near_pillars, verts_near_pillar)) if verts_near_pillars is not None else verts_near_pillar
+        )
+        # curvs_near_pillars = np.concatenate((curvs_near_pillars, curvs_near_pillar)) \
+        #     if curvs_near_pillars is not None else curvs_near_pillar
+
+        ## TESTING BARYCENTER
+        pillar_barycenter = np.mean(pillar, axis=0)
+        pillars_barycenters = (
+            np.vstack((pillars_barycenters, pillar_barycenter))
+            if pillars_barycenters is not None
+            else pillar_barycenter
+        )
+
+        print(f"{np.min(verts, axis=0)=}")
+        print(f"{np.max(verts, axis=0)=}")
+        # exit()
+
+        # We extract a square region of interest around the barycenter of the pillar that will be used for the
+        # projection
+        nb_proj = projected_local_neighborhood(
+            verts,
+            verts_cols,
+            pillar_barycenter,
+            roi_length,
+            roi_height,
+            roi_width,
+            npix_x,
+            npix_y,
+            generate_plot=verbose_plotting,
+        )
+        if nb_proj is not None:
+            nb_projs.append(nb_proj)
+
+        pillars = pillar if pillars is None else np.vstack((pillars, pillar))
+
+    np.savetxt(f"output/NTNU/reconstruction/{filename_prefix}/{nuc}/pillars.txt", pillars)
+
+    mean_of_nb_projs = np.zeros((npix_y, npix_x, 3))
+    for i in range(len(nb_projs)):
+        mean_of_nb_projs += nb_projs[i] / len(nb_projs)
+    np.save(f"output/NTNU/reconstruction/{filename_prefix}/{nuc}/mean_of_projs_near_pillars.npy", mean_of_nb_projs)
+
+    # Plot: avg. projection around pillars
+    fig, ax = plt.subplots(1, 1, figsize=(5, 5))
+    img1 = ax.imshow(mean_of_nb_projs, interpolation="nearest")
+    ax.set_title("Projection")
+    ax.axis("off")  # hide pixel axes; remove if you want them visible
+    norm = Normalize(vmin=verts_curvs.min(), vmax=verts_curvs.max())
+    mappable = ScalarMappable(norm=norm, cmap=meshlab_cmap)
+    cbar = plt.colorbar(mappable, ax=ax)
+    cbar.set_label("Scalar values")
+    manager = plt.get_current_fig_manager()
+    manager.window.wm_geometry("+0+0")  # top-left
+    plt.show()
+
+    ### PSEUDO-RANDOM PROJECTIONS
+    from farthest_point_refinement import sample_k_shrunk
+
+    # Generate new points inside the bounding box shrunk by eps:
+    k = 24
+    eps = 1
+    new_pts = sample_k_shrunk(pillars_barycenters[:, 1:], k=k, eps=eps, avoid_prev=True)
+    new_pts = np.column_stack((np.full((new_pts.shape[0], 1), pillars_barycenters[:, 0].mean()), new_pts))
+
+    # Plot sampling
+    if verbose_plotting:
+        fig, ax = plt.subplots(figsize=(6, 6))
+        ax.scatter(pillars_barycenters[:, 2], pillars_barycenters[:, 1], c="C0", label="original points")
+        ax.scatter(new_pts[:, 2], new_pts[:, 1], c="C3", s=80, marker="X", label="sampled points")
+        for i, p in enumerate(new_pts):
+            ax.annotate(str(i + 1), (p[0], p[1]), color="C3", fontsize=9, xytext=(4, 4), textcoords="offset points")
+
+        xmin, ymin = pillars_barycenters[:, [2, 1]].min(axis=0)
+        xmax, ymax = pillars_barycenters[:, [2, 1]].max(axis=0)
+        xmin_s, ymin_s = xmin + eps, ymin + eps
+        xmax_s, ymax_s = xmax - eps, ymax - eps
+
+        rect_x = [xmin, xmax, xmax, xmin, xmin]
+        rect_y = [ymin, ymin, ymax, ymax, ymin]
+        rect_xs = [xmin_s, xmax_s, xmax_s, xmin_s, xmin_s]
+        rect_ys = [ymin_s, ymin_s, ymax_s, ymax_s, ymin_s]
+        ax.plot(rect_x, rect_y, c="k", lw=1, ls="--", label="original AABB")
+        ax.plot(rect_xs, rect_ys, c="k", lw=1, label=f"shrunk AABB (eps={eps})")
+
+        # x- and y- limits
+        ax.set_aspect("equal", "box")
+        ax.set_xlim(xmin - 0.05, xmax + 0.05)
+        ax.set_ylim(ymin - 0.05, ymax + 0.05)
+
+        # Shrink axes width to make room on the right for the legend
+        fig.subplots_adjust(right=0.75)
+        ax.legend(loc="center left", bbox_to_anchor=(1, 0.5), frameon=True)
+
+        # Plot in top-left corner
+        manager = plt.get_current_fig_manager()
+        manager.window.wm_geometry("+0+0")  # top-left
+        plt.show()
+
+    # List of square regions away from pillars:
+    outer_projs = []
+    for new_pt in new_pts:
+        outer_proj = projected_local_neighborhood(
+            verts, verts_cols, new_pt, roi_length, roi_height, roi_width, npix_x, npix_y, generate_plot=verbose_plotting
+        )
+        if outer_proj is not None:
+            outer_projs.append(outer_proj)
+
+    # Projecting square regions away from pillars:
+    mean_of_outer_projs = np.zeros((npix_y, npix_x, 3))
+    for i in range(len(outer_projs)):
+        mean_of_outer_projs += outer_projs[i] / len(outer_projs)
+    np.save(f"output/NTNU/reconstruction/{filename_prefix}/{nuc}/mean_of_projs_away_pillars.npy", mean_of_outer_projs)
+
+    # Plot: avg. projection away from pillars
+    fig, ax = plt.subplots(1, 1, figsize=(5, 5))
+    img = ax.imshow(mean_of_outer_projs, interpolation="nearest")
+    ax.set_title("Projection")
+    ax.axis("off")  # hide pixel axes; remove if you want them visible
+    norm = Normalize(vmin=verts_curvs.min(), vmax=verts_curvs.max())
+    mappable = ScalarMappable(norm=norm, cmap=meshlab_cmap)
+    cbar = plt.colorbar(mappable, ax=ax)
+    cbar.set_label("Scalar values")
+    manager = plt.get_current_fig_manager()
+    manager.window.wm_geometry("+0+0")  # top-left
+    plt.show()
+
+    # Plot: round pillars vs. away pillars
+    fig, ax = plt.subplots(1, 2, figsize=(10, 5))
+    img1 = ax[0].imshow(mean_of_nb_projs, interpolation="nearest")
+    ax[0].set_title("Around pillars")
+    ax[0].axis("off")  # hide pixel axes; remove if you want them visible
+    img2 = ax[1].imshow(mean_of_outer_projs, interpolation="nearest")
+    ax[1].set_title("Away pillars")
+    ax[1].axis("off")  # hide pixel axes; remove if you want them visible
+    norm = Normalize(vmin=verts_curvs.min(), vmax=verts_curvs.max())
+    mappable = ScalarMappable(norm=norm, cmap=meshlab_cmap)
+    cbar = fig.colorbar(mappable, ax=ax, orientation="horizontal", fraction=0.05, pad=0.08)
+    cbar.set_label("Scalar values")
+    manager = plt.get_current_fig_manager()
+    manager.window.wm_geometry("+0+0")  # top-left
+    plt.show()
+
+    print(f"Output saved to output/NTNU/reconstruction/{filename_prefix}/{nuc}/")
