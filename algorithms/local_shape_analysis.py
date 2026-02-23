@@ -1,8 +1,18 @@
+import os
+import sys
+from typing import Optional, Tuple
+
+import cv2
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import LinearSegmentedColormap, Normalize
+
+THIS_DIR = os.path.dirname(__file__)
+COLORMAP_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", "utils"))
+sys.path.append(COLORMAP_DIR)
+import meshlab_colormap
 
 matplotlib.use("TkAgg")  # plot in top-left corner
 import pymeshlab
@@ -46,7 +56,97 @@ def points_within_epsilon(p1: NDArray[float], p2: NDArray[float], epsilon: float
     return np.array([len(nb) > 0 for nb in neighbors], dtype=bool)
 
 
-def project_neighborhood(verts_in_roi, cols_in, roi_length, roi_height, npix_x=10, npix_y=10, fill_value=(-1, -1, -1)):
+def plot_meshlab_projection(
+    proj: NDArray[float],
+    verts_curvs: NDArray[float],
+    cmap_full_data_range: Optional[bool] = True,
+    plo: Optional[float] = 10.0,
+    phi: Optional[float] = 90.0,
+) -> Tuple[NDArray[float], matplotlib.colorizer.ScalarMappable, str]:
+    """
+    Compute a MeshLab-style RGBA projection and the corresponding mappable.
+
+    Parameters
+    ----------
+    proj: NDArray[float]
+        2D array to be mapped to RGBA colors (e.g., the projection/image to show).
+    verts_curvs: NDArray[float]
+        1D or flat array of scalar values used to compute percentiles and the full data range for the colormap
+        normalization.
+    cmap_full_data_range: bool, optional
+        If True, build a composite colormap over the full data range of ``verts_curvs``, with red/blue clamping outside
+        the [``plo``, ``phi``] percentiles. If False, use only the interior ramp corresponding to [``minq``, ``maxq``]
+        (the percentile cutoffs).
+    plo: float, optional
+        Lower percentile (in [0, 100]) used for clipping and for the lower cutoff of the interior ramp.
+    phi: float, optional
+        Upper percentile (in [0, 100]) used for clipping and for the upper cutoff of the interior ramp.
+
+    Returns
+    -------
+    rgba_proj: NDArray[float]
+        The projection mapped to RGBA colors.
+    mappable: matplotlib.cm.ScalarMappable
+        A ScalarMappable configured with the appropriate colormap and normalization; can be passed to ``plt.colorbar``.
+    cbar_text : str
+        Descriptive label for the colorbar, indicating how values relate to the chosen percentiles.
+    """
+
+    # 1) Base MeshLab ramp
+    meshlab_cmap = meshlab_colormap.get_meshlab_cmap()
+
+    # 2) Compute percentile-based clipping range from verts_curvs
+    minq = float(np.percentile(verts_curvs, plo))
+    maxq = float(np.percentile(verts_curvs, phi))
+
+    # Use color_ramp_array to produce the RGBA image with clamping
+    rgba_proj = meshlab_colormap.color_ramp_array(
+        proj,
+        minq=minq,
+        maxq=maxq,
+        percentile_clip=(plo, phi),
+    )
+
+    # 3) Colormap and normalization for the colorbar
+    if cmap_full_data_range:
+        # Global range
+        data_min = float(np.min(verts_curvs))
+        data_max = float(np.max(verts_curvs))
+
+        # Positions (0–1) of the percentile cutoffs within the full range
+        pos_minq = (minq - data_min) / (data_max - data_min)
+        pos_maxq = (maxq - data_min) / (data_max - data_min)
+
+        # Map t = 0, 0.25, 0.5, 0.75, 1 into [pos_minq, pos_maxq]
+        t_knots = np.array([0.0, 0.25, 0.5, 0.75, 1.0])
+        pos_knots = pos_minq + t_knots * (pos_maxq - pos_minq)
+        colors_knots = [meshlab_cmap(t) for t in t_knots]
+
+        # Build full-range colormap
+        cmap_points = []
+        cmap_points.append((0.0, (1.0, 0.0, 0.0, 1.0)))  # solid red bottom
+        cmap_points.append((pos_minq, (1.0, 0.0, 0.0, 1.0)))  # red at the lower cutoff
+        for x, c in zip(pos_knots, colors_knots):
+            cmap_points.append((x, c))
+        cmap_points.append((pos_maxq, (0.0, 0.0, 1.0, 1.0)))  # blue at the upper cutoff
+        cmap_points.append((1.0, (0.0, 0.0, 1.0, 1.0)))  # solid blue top
+        cmap = LinearSegmentedColormap.from_list("meshlab_full", cmap_points)
+        norm = Normalize(vmin=data_min, vmax=data_max)
+        cbar_text = f"Scalar values (red: <{plo:.0f}th pctile, blue: >{phi:.0f}th pctile)"
+    else:
+        # Only interior ramp [minq, maxq]
+        cmap = meshlab_cmap
+        norm = Normalize(vmin=minq, vmax=maxq)
+        cbar_text = f"Scalar values [{plo:.0f}–{phi:.0f}th pctile]"
+
+    # 4) Colorbar attached to this axes
+    mappable = ScalarMappable(norm=norm, cmap=cmap)
+    mappable.set_array([])  # needed for some backends
+
+    return rgba_proj, mappable, cbar_text
+
+
+def project_neighborhood(verts_in_roi, cols_in, roi_length, roi_height, npix_x=10, npix_y=10, fill_value=-10):
 
     cols = np.asarray(cols_in, dtype=float)
 
@@ -189,6 +289,7 @@ def projected_local_neighborhood(
     npix_x: int,
     npix_y: int,
     generate_plot: bool = False,
+    cmap_full_data_range: bool = True,
 ) -> NDArray[float] | None:
     verts_cnt = verts - p
 
@@ -202,31 +303,28 @@ def projected_local_neighborhood(
     # Slicing + translation of the spatial coordinates to the first quadrant
     verts_cnt_in_roi = verts_cnt[mask] + np.array([0, h / 2, l / 2])
     verts_cols_in_roi = verts_cols[mask]
+    verts_curvs_in_roi = verts_curvs[mask]
 
     # Avoid getting neighborhoods too close to the "boundary" of the nucleus
     res = is_p2_surrounded_by_p1_binned(
         p1=verts[:, 1:], p2=verts_in_roi[:, 1:], band_width=5.0, bins=5, pad=0.0, min_per_bin=1000
     )
-    print(f"{res=}")
-    print(f"{verts_in_roi.shape=}")
-    print(f"{verts.shape=}")
 
     if not res.get("surrounded", True):
         return None
     # Perform projection
     else:
-        # img, counts = points_to_image(verts_x_cnt_in, verts_y_cnt_in, verts_cols_in, L=5, fill_value=(0, 0, 0),)
-        img, counts = project_neighborhood(
-            verts_cnt_in_roi, verts_cols_in_roi, l, h, npix_x=npix_x, npix_y=npix_y, fill_value=(-1, -1, -1)
+        proj, counts = project_neighborhood(
+            verts_cnt_in_roi, verts_curvs_in_roi, l, h, npix_x=npix_x, npix_y=npix_y, fill_value=-10
         )
-        img = np.flipud(img)
+        proj = np.flipud(proj)
 
         # Optional plot
         if generate_plot:
             fig, axes = plt.subplots(1, 2, figsize=(8, 6))
             ax0, ax1 = axes
 
-            # Scatterplot
+            # 1) Scatterplot
             ax0.scatter(verts[:, 2], verts[:, 1], color="red", s=0.05, label="verts", alpha=0.25)
             ax0.scatter(verts_in_roi[:, 2], verts_in_roi[:, 1], color="green", s=1, alpha=0.5, label="patch")
             ax0.scatter(pillar[:, 2], pillar[:, 1], color="blue", s=8, label="pillar")
@@ -239,28 +337,28 @@ def projected_local_neighborhood(
             ax0.axis("equal")
             ax0.legend(loc="best")
 
-            # Projection
-            img1 = ax1.imshow(img, interpolation="nearest")
-            ax1.set_title("Projection")
-            ax1.axis("off")  # hide pixel axes; remove if you want them visible
-            norm = Normalize(vmin=verts_curvs.min(), vmax=verts_curvs.max())
-            mappable = ScalarMappable(norm=norm, cmap=meshlab_cmap)
+            # 2) Projection
+            rgba_proj, mappable, cbar_text = plot_meshlab_projection(
+                proj, verts_curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
+            )
+            ax1.imshow(rgba_proj, interpolation="nearest")
             cbar = plt.colorbar(mappable, ax=ax1)
-            cbar.set_label("Scalar values")
-
+            cbar.set_label(cbar_text)
+            ax1.set_title("Projection")
+            ax1.axis("off")
             plt.tight_layout()
-
-            # # Plot in top-left corner:
-            # manager = plt.get_current_fig_manager()
-            # manager.window.wm_geometry("+0+0")  # top-left
-            # plt.show()
-            #
-            # # Plot: round pillars vs. away pillars
-            # fig, ax = plt.subplots(1, 1, figsize=(5, 5))
-            # ax.imshow(img, interpolation='nearest')
-            # ax.axis('off')  # hide pixel axes; remove if you want them visible
             plt.show()
-        return img
+
+            # Plot: around pillars
+            fig, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(rgba_proj, interpolation="nearest")
+            cbar = plt.colorbar(mappable, ax=ax)
+            cbar.set_label(cbar_text)
+            ax.set_title("Projection")
+            ax.axis("off")
+            plt.tight_layout()
+            plt.show()
+        return proj
 
 
 if __name__ == "__main__":
@@ -274,44 +372,20 @@ if __name__ == "__main__":
     nuc = "nuc2"
     image_number = "4"
 
-    # 250911_HeLaHp1_s2_p5_1600nm_4umpitch_4/nuc2
-
     # Region for projection
     roi_length = 1.5
     roi_height = 1.5
-    roi_width = 3
+    roi_width = 4
     npix_x = 100
     npix_y = 100
 
-    # Verbosity
-    verbose_plotting = True
-
-    # Create a ScalarMappable for the colorbar
-    meshlab_cmap = LinearSegmentedColormap.from_list(
-        "meshlab_curvature",
-        [
-            (0.0, (0.0, 0.0, 1.0)),  # blue
-            (0.25, (0.0, 1.0, 1.0)),  # cyan
-            (0.5, (0.0, 1.0, 0.0)),  # green
-            (0.75, (1.0, 1.0, 0.0)),  # yellow
-            (1.0, (1.0, 0.0, 0.0)),  # red
-        ],
-        N=256,
-    )
+    # Plotting
+    plo, phi = 10.0, 90.0
+    cmap_full_data_range = True
+    verbose_plotting = False
 
     # Load mesh
     mesh_set = pymeshlab.MeshSet()
-    # filename_prefix = f"{date}_HeLaHp1_{sample_code}_{experiment}_{pillar_height}_{pitch}pitch_{image_number}"
-    # mesh_set.load_new_mesh(''
-    #                        f'output/NTNU/reconstruction/{filename_prefix}/{nuc}/surface-mean_curv.ply')
-    # mesh = mesh_set.current_mesh()
-    #
-    # # Load pillar coordinates
-    # pillars_coords = np.load(f'/Users/andreraf/Library/CloudStorage/Dropbox-UiO/Andrea Raffo/'
-    #                          f'2025-bio-image-analysis/NTNU_images/Coordinates_segmentation/'
-    #                          f'Selected_nuclei_pillar_coordinates/coordinate_files/voxel_coordinates/'
-    #                          f'{pitch}pitch/pillars/'
-    #                          f'{filename_prefix}_{nuc}_pillar_voxel_coords.npz')
 
     filename_prefix = f"{date}_HeLaHp1_{sample_code}_{experiment}_{pillar_height}_{pitch}pitch_{image_number}"
     mesh_set.load_new_mesh("" f"output/NTNU/reconstruction/{filename_prefix}/{nuc}/surface-mean_curv.ply")
@@ -376,6 +450,7 @@ if __name__ == "__main__":
             npix_x,
             npix_y,
             generate_plot=verbose_plotting,
+            cmap_full_data_range=False,
         )
         if nb_proj is not None:
             nb_projs.append(nb_proj)
@@ -384,22 +459,21 @@ if __name__ == "__main__":
 
     np.savetxt(f"output/NTNU/reconstruction/{filename_prefix}/{nuc}/pillars.txt", pillars)
 
-    mean_of_nb_projs = np.zeros((npix_y, npix_x, 3))
+    mean_of_nb_projs = np.zeros(nb_projs[0].shape)
     for i in range(len(nb_projs)):
         mean_of_nb_projs += nb_projs[i] / len(nb_projs)
     np.save(f"output/NTNU/reconstruction/{filename_prefix}/{nuc}/mean_of_projs_near_pillars.npy", mean_of_nb_projs)
 
     # Plot: avg. projection around pillars
     fig, ax = plt.subplots(1, 1, figsize=(5, 5))
-    img1 = ax.imshow(mean_of_nb_projs, interpolation="nearest")
-    ax.set_title("Projection")
-    ax.axis("off")  # hide pixel axes; remove if you want them visible
-    norm = Normalize(vmin=verts_curvs.min(), vmax=verts_curvs.max())
-    mappable = ScalarMappable(norm=norm, cmap=meshlab_cmap)
+    rgba_mean_of_nb_projs, mappable, cbar_text = plot_meshlab_projection(
+        mean_of_nb_projs, verts_curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
+    )
+    ax.imshow(rgba_mean_of_nb_projs, interpolation="nearest")
     cbar = plt.colorbar(mappable, ax=ax)
-    cbar.set_label("Scalar values")
-    manager = plt.get_current_fig_manager()
-    manager.window.wm_geometry("+0+0")  # top-left
+    cbar.set_label(cbar_text)
+    ax.set_title("Mean projection around pillars")
+    ax.axis("off")  # hide pixel axes; remove if you want them visible
     plt.show()
 
     ### PSEUDO-RANDOM PROJECTIONS
@@ -449,44 +523,48 @@ if __name__ == "__main__":
     outer_projs = []
     for new_pt in new_pts:
         outer_proj = projected_local_neighborhood(
-            verts, verts_cols, new_pt, roi_length, roi_height, roi_width, npix_x, npix_y, generate_plot=verbose_plotting
+            verts,
+            verts_curvs,
+            new_pt,
+            roi_length,
+            roi_height,
+            roi_width,
+            npix_x,
+            npix_y,
+            generate_plot=verbose_plotting,
         )
         if outer_proj is not None:
             outer_projs.append(outer_proj)
 
     # Projecting square regions away from pillars:
-    mean_of_outer_projs = np.zeros((npix_y, npix_x, 3))
+    mean_of_outer_projs = np.zeros(outer_projs[0].shape)
     for i in range(len(outer_projs)):
         mean_of_outer_projs += outer_projs[i] / len(outer_projs)
     np.save(f"output/NTNU/reconstruction/{filename_prefix}/{nuc}/mean_of_projs_away_pillars.npy", mean_of_outer_projs)
 
     # Plot: avg. projection away from pillars
     fig, ax = plt.subplots(1, 1, figsize=(5, 5))
-    img = ax.imshow(mean_of_outer_projs, interpolation="nearest")
-    ax.set_title("Projection")
-    ax.axis("off")  # hide pixel axes; remove if you want them visible
-    norm = Normalize(vmin=verts_curvs.min(), vmax=verts_curvs.max())
-    mappable = ScalarMappable(norm=norm, cmap=meshlab_cmap)
+    rgba_mean_of_outer_projs, mappable, cbar_text = plot_meshlab_projection(
+        mean_of_outer_projs, verts_curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
+    )
+    ax.imshow(rgba_mean_of_outer_projs, interpolation="nearest")
     cbar = plt.colorbar(mappable, ax=ax)
-    cbar.set_label("Scalar values")
-    manager = plt.get_current_fig_manager()
-    manager.window.wm_geometry("+0+0")  # top-left
+    cbar.set_label(cbar_text)
+    ax.set_title("Mean projection between pillars")
+    ax.axis("off")  # hide pixel axes; remove if you want them visible
     plt.show()
 
     # Plot: round pillars vs. away pillars
     fig, ax = plt.subplots(1, 2, figsize=(10, 5))
-    img1 = ax[0].imshow(mean_of_nb_projs, interpolation="nearest")
+    img1 = ax[0].imshow(rgba_mean_of_nb_projs, interpolation="nearest")
     ax[0].set_title("Around pillars")
     ax[0].axis("off")  # hide pixel axes; remove if you want them visible
-    img2 = ax[1].imshow(mean_of_outer_projs, interpolation="nearest")
+    img2 = ax[1].imshow(rgba_mean_of_outer_projs, interpolation="nearest")
     ax[1].set_title("Away pillars")
     ax[1].axis("off")  # hide pixel axes; remove if you want them visible
     norm = Normalize(vmin=verts_curvs.min(), vmax=verts_curvs.max())
-    mappable = ScalarMappable(norm=norm, cmap=meshlab_cmap)
-    cbar = fig.colorbar(mappable, ax=ax, orientation="horizontal", fraction=0.05, pad=0.08)
-    cbar.set_label("Scalar values")
-    manager = plt.get_current_fig_manager()
-    manager.window.wm_geometry("+0+0")  # top-left
+    cbar = plt.colorbar(mappable, ax=ax, orientation="horizontal", fraction=0.05, pad=0.08)
+    cbar.set_label(cbar_text)
     plt.show()
 
     print(f"Output saved to output/NTNU/reconstruction/{filename_prefix}/{nuc}/")
