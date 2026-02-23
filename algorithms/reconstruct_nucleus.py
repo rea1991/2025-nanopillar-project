@@ -50,10 +50,11 @@ def make_cli() -> argparse.ArgumentParser:
 
     cli.add_argument(
         "--output-folder",
-        type=valid_folder,
+        type=pathlib.Path,
         default=pathlib.Path.cwd(),
         help="Path to the output folder, where results will be saved.\n"
-        "when not specified, the output will be saved in current working directory.",
+        "When not specified, the output will be saved in current working directory.\n"
+        "If the specified folder does not already exist, it will be created.",
     )
 
     cli.add_argument(
@@ -302,6 +303,9 @@ if __name__ == "__main__":
 
     # Create the CLI parser
     args = vars(make_cli().parse_args())
+
+    # Create the output folder if not existing
+    args["output_folder"].mkdir(parents=True, exist_ok=True)
 
     setup_logging(logging.DEBUG if args["verbose"] else logging.INFO)  # TODO implement more extensively or remove
 
