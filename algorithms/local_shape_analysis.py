@@ -49,12 +49,15 @@ def points_within_epsilon(p1: NDArray[float], p2: NDArray[float], epsilon: float
 def project_neighborhood(verts_in_roi, cols_in, roi_length, roi_height, npix_x=10, npix_y=10, fill_value=(-1, -1, -1)):
 
     cols = np.asarray(cols_in, dtype=float)
+
+    # Make cols 2D: (N,) -> (N, 1)
+    if cols.ndim == 1:
+        cols = cols[:, None]
+
     assert verts_in_roi.shape[0] == cols.shape[0]
-    assert cols.shape[1] >= 3
+    n_channels = cols.shape[1]
 
-    cols = cols[:, :3]
-
-    # pixel size
+    # Pixel size
     px_size_x = roi_length / float(npix_x)
     px_size_y = roi_height / float(npix_y)
 
@@ -62,49 +65,69 @@ def project_neighborhood(verts_in_roi, cols_in, roi_length, roi_height, npix_x=1
     p_x = verts_in_roi[:, 2] / px_size_x  # in [0, npix_x)
     p_y = verts_in_roi[:, 1] / px_size_y  # in [0, npix_y)
 
-    # nearest pixel index: round(coord - 0.5)
+    # Nearest pixel index: round(coord - 0.5)
     ix = np.round(p_x - 0.5).astype(int)
     iy = np.round(p_y - 0.5).astype(int)
 
-    # clip to valid indices (handles boundary)
+    # Clip to valid indices (handles boundary)
     ix = np.clip(ix, 0, npix_x - 1)
     iy = np.clip(iy, 0, npix_y - 1)
 
-    # flatten indexing
+    # Flatten indexing
     flat_idx = iy * npix_x + ix
     flat_counts = np.zeros(npix_x * npix_y, dtype=int)
     np.add.at(flat_counts, flat_idx, 1)
 
-    flat_sums = np.zeros((npix_x * npix_y, 3), dtype=float)
-    for c in range(3):
+    # Accumulate per-pixel sums for each channel
+    flat_sums = np.zeros((npix_x * npix_y, n_channels), dtype=float)
+    for c in range(n_channels):
         np.add.at(flat_sums[:, c], flat_idx, cols[:, c])
-
     counts = flat_counts.reshape(npix_y, npix_x)
-    sums = flat_sums.reshape(npix_y, npix_x, 3)
+    sums = flat_sums.reshape(npix_y, npix_x, n_channels)
 
+    # Compute per-pixel average
     img = np.zeros_like(sums)
     nonzero = counts > 0
     img[nonzero] = sums[nonzero] / counts[nonzero, None]
 
+    if img.shape[2] == 1:
+        img_min = cols_in.min()
+        img_max = cols_in.max()
+        img = (img - img_min) / (img_max - img_min)
+
+    # Handle fill_value for missing pixels
     fv = np.asarray(fill_value, dtype=float)
-    if fv.shape == ():
-        fv = np.full((3,), fv)
+    if fv.shape == ():  # scalar -> broadcast to all channels
+        fv = np.full((n_channels,), fv)
     img[~nonzero] = fv
 
-    import cv2
+    # For inpainting we need a 3-channel (BGR/RGB) image.
+    # If scalar or fewer than 3 channels, pad to 3 channels.
+    if n_channels == 1:
+        img_3 = np.repeat(img, 3, axis=2)  # replicate scalar to 3 channels
+    elif n_channels > 3:
+        img_3 = img[:, :, :3]
+    else:
+        raise ValueError(f"This number of channels is not handled yet, got {n_channels}")
 
-    mask = np.all(img == -1, axis=2).astype("uint8")
+    # mask where we had fill_value (assumes fv is the "invalid" code)
+    mask = np.all(img_3 == fv[0], axis=2).astype("uint8")
 
-    # convert -1 to 0 for OpenCV input (or any placeholder); inpaint uses mask to fill
-    img_input = img.copy()
-    img_input = (img_input * 255.0).round().astype("uint8")
+    # OpenCV expects 0..255 uint8
+    img_input = (img_3 * 255.0).round().clip(0, 255).astype("uint8")
 
-    # inpaint (TELEA or NS), returns uint8
     inpainted = cv2.inpaint(img_input, mask, inpaintRadius=1, flags=cv2.INPAINT_TELEA)
-    inpainted = inpainted.astype("float32") / 255.0
-    img = inpainted
 
-    return img, counts
+    inpainted = inpainted.astype("float32") / 255.0
+    inpainted = inpainted * (img_max - img_min) + img_min
+
+    # If we originally had 1 channel, compress back to (H, W)
+    if n_channels == 1:
+        # take one channel from inpainted (they are all equal if starting from scalar)
+        img_scalar = inpainted[:, :, 0]
+        return img_scalar, counts
+
+    return inpainted, counts
 
 
 def is_p2_surrounded_by_p1_binned(p1, p2, band_width=5.0, pad=0.0, bins=8, min_per_bin=1):
@@ -158,7 +181,7 @@ def is_p2_surrounded_by_p1_binned(p1, p2, band_width=5.0, pad=0.0, bins=8, min_p
 
 def projected_local_neighborhood(
     verts: NDArray[float],
-    verts_cols: NDArray[float],
+    verts_curvs: NDArray[float],
     p: NDArray[float],
     l: float,
     h: float,
@@ -341,15 +364,11 @@ if __name__ == "__main__":
             else pillar_barycenter
         )
 
-        print(f"{np.min(verts, axis=0)=}")
-        print(f"{np.max(verts, axis=0)=}")
-        # exit()
-
         # We extract a square region of interest around the barycenter of the pillar that will be used for the
         # projection
         nb_proj = projected_local_neighborhood(
             verts,
-            verts_cols,
+            verts_curvs,
             pillar_barycenter,
             roi_length,
             roi_height,
