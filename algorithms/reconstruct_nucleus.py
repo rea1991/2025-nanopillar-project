@@ -335,6 +335,8 @@ def rows_in_other(X: NDArray[float], Y: NDArray[float]) -> NDArray[bool]:
 
 if __name__ == "__main__":
 
+    ## 0) PREPARATION
+
     # Create the CLI parser
     args = vars(make_cli().parse_args())
 
@@ -344,6 +346,8 @@ if __name__ == "__main__":
     setup_logging(logging.DEBUG if args["verbose"] else logging.INFO)  # TODO implement more extensively or remove
 
     output_path = args["output_folder"] / pathlib.Path("surface")
+
+    ## 1) DATA LOADING & PREPROCESSING
 
     # Load triplets of coordinates representing the nucleus
     pts = load_coords(args["coords"], delimiter=None, dtype="float")
@@ -356,7 +360,7 @@ if __name__ == "__main__":
             for key in compressed_pillars_coords.files:
                 lists_pillars_coords.append(compressed_pillars_coords[key].tolist())
 
-        # Simplify point cloud
+        # Remove points belonging to the pillars from the nucleus point cloud
         pillars_coords = np.array([sub for inner in lists_pillars_coords for sub in inner])
         save_points(pillars_coords, args["output_folder"] / "pillars.txt", fmt="%f")
         mask_pts_in_pillars = rows_in_other(pts, pillars_coords)
@@ -377,7 +381,9 @@ if __name__ == "__main__":
     # Recover possible missing z-slices
     pts, pts_ids = fill_missing_z_slices(pts, pts_ids, pts_step_sizes)
 
-    # Extract boundary
+    ## 2) DECOMPOSE POINT CLOUD OF THE NUCLEUS
+
+    # Split nucleus point cloud into boundary and interior point clouds
     binary_label = coords_to_binary_label(pts_ids)
     bpts_ids, ipts_ids = detect_boundary_points_from_label(binary_label, return_interior=True, use_gpu=use_gpu)
     # Find indices of boundary point indices in original array
@@ -409,13 +415,21 @@ if __name__ == "__main__":
     save_points(ipts, args["output_folder"] / "interior_pts.txt", fmt="%f")
     logging.info("Loaded points array shape: %s", pts.shape)
 
+    ## 3) TRIANGLE MESH APPROXIMATION
+
     # MeshSet class: https://pymeshlab.readthedocs.io/en/latest/classes/meshset.html
     # Mesh class: https://pymeshlab.readthedocs.io/en/latest/classes/mesh.html#pmeshlab.Mesh
     m = pymeshlab.Mesh(vertex_matrix=bpts)
     ms = pymeshlab.MeshSet()
     ms.add_mesh(m)
+
+    ## 3.1) MERGE CLOSE VERTICES
+
     if args["merge_close_vertices_thresh"]:
         ms.meshing_merge_close_vertices(threshold=pymeshlab.PercentageValue(args["merge_close_vertices_thresh"]))
+        save_points(ms.current_mesh().vertex_matrix(), args["output_folder"] / "boundary_pts_downsampled.txt", fmt="%f")
+
+    ## 3.2) COMPUTATION OF NORMAL VECTORS
 
     k_neighbors = 10
     smooth_iter = 0
@@ -424,13 +438,28 @@ if __name__ == "__main__":
     normals_m1 = ms.current_mesh().vertex_normal_matrix()
     ms = orient_normals_using_interior_points(ms, ipts, k_nearest=1, use_mean_of_k=True)
     logging.debug("Normals shape: %s", normals_m1.shape)
+
+    ## 3.3) SCREENED-POISSON RECONSTRUCTION
+
     logging.info("Running screened Poisson surface reconstruction...")
     ms.generate_surface_reconstruction_screened_poisson()
+
+    ## 3.4) (OPTIONAL) APPLY SURFACE SUBDIVISION
+
     if args["apply_surface_subdivision"]:
         ms.meshing_surface_subdivision_catmull_clark()
-        save_points(ms.current_mesh().vertex_matrix(), args["output_folder"] / "boundary_pts_resampled.txt", fmt="%f")
-    logging.info("Saving output mesh to %s", f"{output_path}ply")
+        save_points(
+            ms.current_mesh().vertex_matrix(),
+            args["output_folder"] / "boundary_pts_downsampled_upsampled.txt",
+            fmt="%f",
+        )
+
+    ## 3.5) SAVE TRIANGLE MESH
+
+    logging.info("Saving output mesh to %s", f"{output_path}ply")  # NB: this also saves normal vectors
     ms.save_current_mesh(f"{output_path}.ply")
+
+    ## 3.6) COMPUTE AND SAVE VARIOUS CURVATURES
     logging.info("Computing principal curvature directions per vertex...")
     # ms.compute_curvature_principal_directions_per_vertex(method=4, curvcolormethod=1)
     ms.compute_curvature_principal_directions_per_vertex(
