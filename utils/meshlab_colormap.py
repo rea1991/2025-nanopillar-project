@@ -86,8 +86,8 @@ def _apply_ramp(t: NDArray[float]) -> NDArray[int]:
 
 def color_ramp_array(
     values: NDArray[float],
-    minq: Optional[float],
-    maxq: Optional[float],
+    minq: Optional[float] = None,
+    maxq: Optional[float] = None,
     percentile_clip: Tuple[float, float] = (10.0, 90.0),
 ) -> NDArray[int]:
     """
