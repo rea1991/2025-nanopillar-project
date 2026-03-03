@@ -49,6 +49,13 @@ def make_cli() -> argparse.ArgumentParser:
     )
 
     cli.add_argument(
+        "--pillars-coords",
+        # type=existing_file,
+        default=None,
+        help="Path to the coordinate file of the pillars, with columns in (Z,Y,X) order. Supported formats: .npz.",
+    )
+
+    cli.add_argument(
         "--output-folder",
         type=pathlib.Path,
         default=pathlib.Path.cwd(),
@@ -299,6 +306,33 @@ def fill_missing_z_slices(
     return pts_filled, pts_ids_filled
 
 
+def rows_in_other(X: NDArray[float], Y: NDArray[float]) -> NDArray[bool]:
+    """
+    Return a boolean mask indicating which rows of X are present as rows in Y.
+    """
+
+    if X.shape[1] != Y.shape[1]:
+        raise ValueError("X and Y must have the same number of columns")
+
+    # Ensure contiguous arrays
+    Xc = np.ascontiguousarray(X)
+    Yc = np.ascontiguousarray(Y)
+
+    # Build a structured dtype with one field per column
+    n_cols = Xc.shape[1]
+    dtype = np.dtype(
+        {
+            "names": [f"f{i}" for i in range(n_cols)],
+            "formats": [Xc.dtype] * n_cols,
+        }
+    )
+    X_view = Xc.view(dtype).ravel()
+    Y_view = Yc.view(dtype).ravel()
+
+    # Boolean mask: True where a row of X is present in Y
+    return np.isin(X_view, Y_view)
+
+
 if __name__ == "__main__":
 
     # Create the CLI parser
@@ -313,6 +347,21 @@ if __name__ == "__main__":
 
     # Load triplets of coordinates representing the nucleus
     pts = load_coords(args["coords"], delimiter=None, dtype="float")
+
+    # Load triplets of coordinates representing pillars (if provided)
+    if args["pillars_coords"]:
+        lists_pillars_coords = []
+        if args["pillars_coords"]:
+            compressed_pillars_coords = np.load(args["pillars_coords"])
+            for key in compressed_pillars_coords.files:
+                lists_pillars_coords.append(compressed_pillars_coords[key].tolist())
+
+        # Simplify point cloud
+        pillars_coords = np.array([sub for inner in lists_pillars_coords for sub in inner])
+        save_points(pillars_coords, args["output_folder"] / "pillars.txt", fmt="%f")
+        mask_pts_in_pillars = rows_in_other(pts, pillars_coords)
+        pts_in_pillars = pts[mask_pts_in_pillars]
+        pts = pts[~mask_pts_in_pillars]
 
     # Compute voxel indices
     pts_mins = pts.min(axis=0)
