@@ -460,36 +460,29 @@ if __name__ == "__main__":
     ms.save_current_mesh(f"{output_path}.ply")
 
     ## 3.6) COMPUTE AND SAVE VARIOUS CURVATURES
-    logging.info("Computing principal curvature directions per vertex...")
-    # ms.compute_curvature_principal_directions_per_vertex(method=4, curvcolormethod=1)
-    ms.compute_curvature_principal_directions_per_vertex(
-        method=4, curvcolormethod=0, scale=pymeshlab.PercentageValue(2.5)
-    )
-    logging.info("Saving output mesh to %s", f"{output_path}-mean_curv.ply")
-    ms.save_current_mesh(f"{output_path}-mean_curv.ply")
-    ms.compute_curvature_principal_directions_per_vertex(
-        method=4, curvcolormethod=1, scale=pymeshlab.PercentageValue(2.5)
-    )
-    logging.info("Saving output mesh to %s", f"{output_path}-gauss_curv.ply")
-    ms.save_current_mesh(f"{output_path}-gauss_curv.ply")
-    ms.compute_curvature_principal_directions_per_vertex(
-        method=4, curvcolormethod=2, scale=pymeshlab.PercentageValue(2.5)
-    )
-    logging.info("Saving output mesh to %s", f"{output_path}-min_curv.ply")
-    ms.save_current_mesh(f"{output_path}-min_curv.ply")
-    ms.compute_curvature_principal_directions_per_vertex(
-        method=4, curvcolormethod=3, scale=pymeshlab.PercentageValue(2.5)
-    )
-    logging.info("Saving output mesh to %s", f"{output_path}-max_curv.ply")
-    ms.save_current_mesh(f"{output_path}-max_curv.ply")
-    ms.compute_curvature_principal_directions_per_vertex(
-        method=4, curvcolormethod=4, scale=pymeshlab.PercentageValue(2.5)
-    )
-    logging.info("Saving output mesh to %s", f"{output_path}-shape_index.ply")
-    ms.save_current_mesh(f"{output_path}-shape_index.ply")
-    ms.compute_curvature_principal_directions_per_vertex(
-        method=4, curvcolormethod=5, scale=pymeshlab.PercentageValue(2.5)
-    )
-    logging.info("Saving output mesh to %s", f"{output_path}-curvedness.ply")
-    ms.save_current_mesh(f"{output_path}-curvedness.ply")
-    logging.info("Done.")
+    logging.info("Computing principal curvature-based scalars per vertex...")
+
+    curv_methods = {
+        0: "mean_curvature",  # H
+        1: "gauss_curvature",  # K
+        2: "min_curvature",  # k_min
+        3: "max_curvature",  # k_max
+        4: "shape_index",  # SI
+        5: "curvedness",  # C
+    }
+
+    n_vertices = ms.current_mesh().vertex_number()
+    curvature_matrix = np.zeros((n_vertices, len(curv_methods)), dtype=np.float64)
+    for col, (curv_color_method, name) in enumerate(curv_methods.items()):
+        ms.compute_curvature_principal_directions_per_vertex(
+            method=4, curvcolormethod=curv_color_method, scale=pymeshlab.PercentageValue(2.5)
+        )
+        # After this call, the scalar field is stored in the vertex "quality"
+        curvature_matrix[:, col] = ms.current_mesh().vertex_scalar_array()
+        logging.info("Computed %s", name)
+
+    curv_npy_path = f"{output_path}-curvatures.npy"
+    header = " ".join(curv_methods.values())
+    np.save(curv_npy_path, curvature_matrix)
+    logging.info("Saved curvature matrix to %s", curv_npy_path)
+    logging.info("Done!")
