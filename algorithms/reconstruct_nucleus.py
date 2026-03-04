@@ -410,9 +410,9 @@ if __name__ == "__main__":
     ipts = pts[indices_ipts_in_pts, :]
 
     # Save resulting points
-    save_points(pts, args["output_folder"] / "original_pts.txt", fmt="%f")
-    save_points(bpts, args["output_folder"] / "boundary_pts.txt", fmt="%f")
-    save_points(ipts, args["output_folder"] / "interior_pts.txt", fmt="%f")
+    # save_points(pts, args["output_folder"] / "original_pts.txt", fmt="%f")
+    # save_points(bpts, args["output_folder"] / "boundary_pts.txt", fmt="%f")
+    # save_points(ipts, args["output_folder"] / "interior_pts.txt", fmt="%f")
     logging.info("Loaded points array shape: %s", pts.shape)
 
     ## 3) TRIANGLE MESH APPROXIMATION
@@ -427,7 +427,7 @@ if __name__ == "__main__":
 
     if args["merge_close_vertices_thresh"]:
         ms.meshing_merge_close_vertices(threshold=pymeshlab.PercentageValue(args["merge_close_vertices_thresh"]))
-        save_points(ms.current_mesh().vertex_matrix(), args["output_folder"] / "boundary_pts_downsampled.txt", fmt="%f")
+        # save_points(ms.current_mesh().vertex_matrix(), args["output_folder"] / "boundary_pts_downsampled.txt", fmt="%f")
 
     ## 3.2) COMPUTATION OF NORMAL VECTORS
 
@@ -448,11 +448,11 @@ if __name__ == "__main__":
 
     if args["apply_surface_subdivision"]:
         ms.meshing_surface_subdivision_catmull_clark()
-        save_points(
-            ms.current_mesh().vertex_matrix(),
-            args["output_folder"] / "boundary_pts_downsampled_upsampled.txt",
-            fmt="%f",
-        )
+        # save_points(
+        #     ms.current_mesh().vertex_matrix(),
+        #     args["output_folder"] / "boundary_pts_downsampled_upsampled.txt",
+        #     fmt="%f",
+        # )
 
     ## 3.5) SAVE TRIANGLE MESH
 
