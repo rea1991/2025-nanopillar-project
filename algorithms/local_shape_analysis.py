@@ -8,6 +8,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import LinearSegmentedColormap, Normalize
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
 
 THIS_DIR = os.path.dirname(__file__)
 COLORMAP_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", "utils"))
@@ -279,31 +281,125 @@ def is_p2_surrounded_by_p1_binned(p1, p2, band_width=5.0, pad=0.0, bins=8, min_p
     return results
 
 
-def projected_local_neighborhood(
+def find_local_neighborhood(
     verts: NDArray[float],
-    verts_curvs: NDArray[float],
+    faces: NDArray[int],
     p: NDArray[float],
     l: float,
     h: float,
-    w: float,
+) -> NDArray[int]:
+    """
+    This function finds the sub-meshes (connected components w.r.t. an adjacency map) inside a (generalized) cylinder.
+    The directrix of the generalized cylinder is defined with a height (`l`) and width (`h`) around a central point
+    (`p`). The axis is the z-axis. The function then keeps the sub-mesh that is closest to `p` and returns its vertices.
+
+    Parameters
+    ----------
+    verts : NDArray[float]
+        Vertices of the mesh in a 3D space. Shape: (n_vertices, 3).
+    faces : NDArray[int]
+        Faces of the mesh represented by vertex indices. Shape: (n_faces, 3).
+    p : NDArray[float]
+        Central point for the generalized cylinder and the sub-mesh selection. Shape: (3,).
+    l : float
+        Width of the base of the generalized cylinder.
+    h : float
+        Height of the base of the generalized cylinder.
+
+    Returns
+    -------
+    NDArray[int]
+        Indices of the vertices belonging to the closest connected component (sub-mesh) within the generalized cylinder.
+        If no connected components are found, an empty array is returned.
+
+    """
+    verts_cnt = verts - p
+    n_vertices = verts.shape[0]
+
+    # 1) Extract vertices and faces inside the generalized cylinder
+    inside_mask = (np.abs(verts_cnt[:, 2]) <= l / 2) & (np.abs(verts_cnt[:, 1]) <= h / 2)
+    inside_indices = np.nonzero(inside_mask)[0]
+    face_mask = inside_mask[faces].all(axis=1)
+    inside_faces = faces[face_mask]
+
+    # 2) Build adjacency from inside faces
+    rows, cols = [], []
+    for f in inside_faces:
+        i, j, k = f
+        rows.extend([i, j, k])
+        cols.extend([j, k, i])  # (i-j), (j-k), (k-i)
+    if len(rows) == 0:
+        # No inside faces at all → no connected components
+        return np.array([], dtype=int)
+    data = np.ones(len(rows), dtype=np.int8)
+    adj = csr_matrix((data, (rows, cols)), shape=(n_vertices, n_vertices))
+
+    # 3) Find connected components (i.e., the sub-meshes)
+    n_comp, labels_raw = connected_components(csgraph=adj, directed=False)
+
+    # Initialize labels: 0 = outside/isolated; >0 = valid component
+    labels = np.zeros(n_vertices, dtype=int)
+
+    # Consider only vertices that are inside the generalized cylinder
+    inside_labels_raw = labels_raw[inside_mask]
+    unique_c, counts = np.unique(inside_labels_raw, return_counts=True)
+
+    # Keep components with at least 2 inside vertices
+    valid_components = set(unique_c[counts >= 2])  # TODO: consider a higher value with a certain number of faces
+
+    # Map raw component ids to {1, ..., K}
+    comp_map = {c_id: new_id for new_id, c_id in enumerate(sorted(valid_components), start=1)}
+    for v_global, c_id in zip(inside_indices, inside_labels_raw):
+        if c_id in comp_map:
+            labels[v_global] = comp_map[c_id]
+
+    # Component ids actually used:
+    component_ids = np.unique(labels)
+    component_ids = component_ids[component_ids > 0]
+    if component_ids.size == 0:
+        return np.array([], dtype=int)
+
+    # 4) Find the closest component to p (via minimal vertex distance)
+    dists = np.linalg.norm(verts - p[None, :], axis=1)
+    comp_min_dist = {}
+    for cid in component_ids:
+        comp_verts_idx = np.where(labels == cid)[0]
+        comp_min_dist[cid] = dists[comp_verts_idx].min()
+    closest_component_id, _ = min(comp_min_dist.items(), key=lambda kv: kv[1])
+
+    # Return indices of vertices in that component
+    return np.where(labels == closest_component_id)[0]
+
+
+def projected_local_neighborhood(
+    verts: NDArray[float],
+    verts_curvs: NDArray[float],
+    faces: NDArray[int],
+    p: NDArray[float],
+    l: float,
+    h: float,
     npix_x: int,
     npix_y: int,
     generate_plot: bool = False,
     cmap_full_data_range: bool = True,
 ) -> NDArray[float] | None:
-    verts_cnt = verts - p
 
-    # Boolean mask of points inside the parallelepiped (inclusive)
-    mask = (np.abs(verts_cnt[:, 2]) <= l / 2) & (np.abs(verts_cnt[:, 1]) <= h / 2) & (np.abs(verts_cnt[:, 0]) <= w / 2)
-    verts_in_roi = verts[mask]
+    closest_vertices_idx = find_local_neighborhood(
+        verts,
+        faces,
+        p,
+        l,
+        h,
+    )
 
+    verts_in_roi = verts[closest_vertices_idx]
     if verts_in_roi.size == 0:
         return None
 
     # Slicing + translation of the spatial coordinates to the first quadrant
-    verts_cnt_in_roi = verts_cnt[mask] + np.array([0, h / 2, l / 2])
-    verts_cols_in_roi = verts_cols[mask]
-    verts_curvs_in_roi = verts_curvs[mask]
+    verts_cnt = verts - p
+    verts_cnt_in_roi = verts_cnt[closest_vertices_idx] + np.array([0, h / 2, l / 2])
+    verts_curvs_in_roi = verts_curvs[closest_vertices_idx]
 
     # Avoid getting neighborhoods too close to the "boundary" of the nucleus
     res = is_p2_surrounded_by_p1_binned(
@@ -327,7 +423,7 @@ def projected_local_neighborhood(
             # 1) Scatterplot
             ax0.scatter(verts[:, 2], verts[:, 1], color="red", s=0.05, label="verts", alpha=0.25)
             ax0.scatter(verts_in_roi[:, 2], verts_in_roi[:, 1], color="green", s=1, alpha=0.5, label="patch")
-            ax0.scatter(pillar[:, 2], pillar[:, 1], color="blue", s=8, label="pillar")
+            # ax0.scatter(pillar[:, 2], pillar[:, 1], color="blue", s=8, label="pillar")
             ax0.scatter(p[2], p[1], color="black", s=5, label="centroid")
 
             ax0.set_xlabel("x")
@@ -375,7 +471,6 @@ if __name__ == "__main__":
     # Region for projection
     roi_length = 1.5
     roi_height = 1.5
-    roi_width = 4
     npix_x = 100
     npix_y = 100
 
@@ -403,8 +498,7 @@ if __name__ == "__main__":
     # Extract vertices, faces, and attributes
     verts = np.array(mesh.vertex_matrix())
     faces = np.array(mesh.face_matrix())
-    verts_cols = np.array(mesh.vertex_color_matrix()) if hasattr(mesh, "vertex_color_matrix") else None
-    verts_curvs = mesh.vertex_scalar_array()
+    verts_curvs = verts_curvs[:, idx_target_curvature]
 
     # List of projections
     nb_projs = []
@@ -443,10 +537,10 @@ if __name__ == "__main__":
         nb_proj = projected_local_neighborhood(
             verts,
             verts_curvs,
+            faces,
             pillar_barycenter,
             roi_length,
             roi_height,
-            roi_width,
             npix_x,
             npix_y,
             generate_plot=verbose_plotting,
@@ -525,10 +619,10 @@ if __name__ == "__main__":
         outer_proj = projected_local_neighborhood(
             verts,
             verts_curvs,
+            faces,
             new_pt,
             roi_length,
             roi_height,
-            roi_width,
             npix_x,
             npix_y,
             generate_plot=verbose_plotting,
