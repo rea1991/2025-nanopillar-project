@@ -469,6 +469,7 @@ if __name__ == "__main__":
     pitch = "4umpitch"
     nuc = "nuc2"
     image_number = "4"
+    target_curvature = "mean_curvature"
 
     # Region for projection
     roi_length = 1.5
@@ -490,6 +491,22 @@ if __name__ == "__main__":
         f"approximations/{pitch}/{filename_prefix}/{nuc}/ambiguous/surface.ply"
     )
     mesh = mesh_set.current_mesh()
+
+    # Load curvatures
+    verts_curvs = np.load(
+        f"{cloud_path}/2025-bio-image-analysis/NTNU/"
+        f"approximations/{pitch}/{filename_prefix}/{nuc}/ambiguous/surface-curvatures.npy",
+        allow_pickle=False,
+    )
+    curv_methods = {
+        0: "mean_curvature",  # H
+        1: "gauss_curvature",  # K
+        2: "min_curvature",  # k_min
+        3: "max_curvature",  # k_max
+        4: "shape_index",  # SI
+        5: "curvedness",  # C
+    }
+    idx_target_curvature = next(k for k, v in curv_methods.items() if v == target_curvature)
 
     # Load pillar coordinates
     pillars_coords = np.load(
