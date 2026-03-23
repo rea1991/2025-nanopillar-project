@@ -445,15 +445,15 @@ def projected_local_neighborhood(
             plt.tight_layout()
             plt.show()
 
-            # Plot: around pillars
-            fig, ax = plt.subplots(1, 1, figsize=(5, 5))
-            ax.imshow(rgba_proj, interpolation="nearest")
-            cbar = plt.colorbar(mappable, ax=ax)
-            cbar.set_label(cbar_text)
-            ax.set_title("Projection")
-            ax.axis("off")
-            plt.tight_layout()
-            plt.show()
+            # # Plot: around pillars
+            # fig, ax = plt.subplots(1, 1, figsize=(5, 5))
+            # ax.imshow(rgba_proj, interpolation="nearest")
+            # cbar = plt.colorbar(mappable, ax=ax)
+            # cbar.set_label(cbar_text)
+            # ax.set_title("Projection")
+            # ax.axis("off")
+            # plt.tight_layout()
+            # plt.show()
         return proj
 
 
@@ -479,8 +479,10 @@ if __name__ == "__main__":
 
     # Plotting
     plo, phi = 10.0, 90.0
+    # plo, phi = .0001, 99.9999
     cmap_full_data_range = True
-    verbose_plotting = False
+    verbose_plotting = True
+    SAVE_PLOTS = True
 
     # Load mesh
     mesh_set = pymeshlab.MeshSet()
@@ -592,7 +594,11 @@ if __name__ == "__main__":
     cbar.set_label(cbar_text)
     ax.set_title("Mean projection around pillars")
     ax.axis("off")  # hide pixel axes; remove if you want them visible
-    plt.show()
+    if SAVE_PLOTS:
+        fig.savefig(os.path.join(out_dir, "mean_of_projs_near_pillars.png"), dpi=300)
+        plt.close(fig)
+    else:
+        plt.show()
 
     ### PSEUDO-RANDOM PROJECTIONS
     from farthest_point_refinement import sample_k_shrunk
@@ -635,7 +641,11 @@ if __name__ == "__main__":
         # Plot in top-left corner
         manager = plt.get_current_fig_manager()
         manager.window.wm_geometry("+0+0")  # top-left
-        plt.show()
+        if SAVE_PLOTS:
+            fig.savefig(os.path.join(out_dir, "sampling.png"), dpi=300)
+            plt.close(fig)
+        else:
+            plt.show()
 
     # List of square regions away from pillars:
     outer_projs = []
@@ -670,7 +680,11 @@ if __name__ == "__main__":
     cbar.set_label(cbar_text)
     ax.set_title("Mean projection between pillars")
     ax.axis("off")  # hide pixel axes; remove if you want them visible
-    plt.show()
+    if SAVE_PLOTS:
+        fig.savefig(os.path.join(out_dir, "mean_of_projs_away_pillars.png"), dpi=300)
+        plt.close(fig)
+    else:
+        plt.show()
 
     # Plot: round pillars vs. away pillars
     fig, ax = plt.subplots(1, 2, figsize=(10, 5))
@@ -683,6 +697,10 @@ if __name__ == "__main__":
     norm = Normalize(vmin=verts_curvs.min(), vmax=verts_curvs.max())
     cbar = plt.colorbar(mappable, ax=ax, orientation="horizontal", fraction=0.05, pad=0.08)
     cbar.set_label(cbar_text)
-    plt.show()
+    if SAVE_PLOTS:
+        fig.savefig(os.path.join(out_dir, "mean_of_projs_around_vs_away.png"), dpi=300)
+        plt.close(fig)
+    else:
+        plt.show()
 
     print(f"Output saved to output/NTNU/reconstruction/{filename_prefix}/{nuc}/")
