@@ -459,12 +459,14 @@ def projected_local_neighborhood(
 
 if __name__ == "__main__":
 
+    cloud_path = "/Users/andreraf/Library/CloudStorage/Dropbox-UiO/Andrea Raffo"
+
     # Input file
     date = "250911"
     experiment = "p5"
     sample_code = "s2"
     pillar_height = "1600nm"
-    pitch = "4um"
+    pitch = "4umpitch"
     nuc = "nuc2"
     image_number = "4"
 
@@ -481,17 +483,19 @@ if __name__ == "__main__":
 
     # Load mesh
     mesh_set = pymeshlab.MeshSet()
-
-    filename_prefix = f"{date}_HeLaHp1_{sample_code}_{experiment}_{pillar_height}_{pitch}pitch_{image_number}"
-    mesh_set.load_new_mesh("" f"output/NTNU/reconstruction/{filename_prefix}/{nuc}/surface-mean_curv.ply")
+    filename_prefix = f"{date}_HeLaHp1_{sample_code}_{experiment}_{pillar_height}_{pitch}_{image_number}"
+    print(f"Loading mesh: {filename_prefix}, nucleus: {nuc}")
+    mesh_set.load_new_mesh(
+        f"{cloud_path}/2025-bio-image-analysis/NTNU/"
+        f"approximations/{pitch}/{filename_prefix}/{nuc}/ambiguous/surface.ply"
+    )
     mesh = mesh_set.current_mesh()
 
     # Load pillar coordinates
     pillars_coords = np.load(
         f"/Users/andreraf/Library/CloudStorage/Dropbox-UiO/Andrea Raffo/"
-        f"2025-bio-image-analysis/NTNU_images/Coordinates_segmentation/"
-        f"Selected_nuclei_pillar_coordinates/coordinate_files/physical_coordinates/"
-        f"{pitch}pitch/pillars/"
+        f"2025-bio-image-analysis/NTNU/segmentations/All_coordinates/physical_coordinates/"
+        f"{pillar_height}/{pitch}/pillars/"
         f"{filename_prefix}_{nuc}_pillar_physical_coords.npz"
     )
 
@@ -544,19 +548,22 @@ if __name__ == "__main__":
             npix_x,
             npix_y,
             generate_plot=verbose_plotting,
-            cmap_full_data_range=False,
+            cmap_full_data_range=cmap_full_data_range,
         )
         if nb_proj is not None:
             nb_projs.append(nb_proj)
 
         pillars = pillar if pillars is None else np.vstack((pillars, pillar))
 
-    np.savetxt(f"output/NTNU/reconstruction/{filename_prefix}/{nuc}/pillars.txt", pillars)
+    # Create parent directories if they don't exist
+    out_dir = f"output/NTNU/curvatures/{filename_prefix}/{nuc}"
+    os.makedirs(out_dir, exist_ok=True)
+    np.savetxt(os.path.join(out_dir, "pillars.txt"), pillars)
 
     mean_of_nb_projs = np.zeros(nb_projs[0].shape)
     for i in range(len(nb_projs)):
         mean_of_nb_projs += nb_projs[i] / len(nb_projs)
-    np.save(f"output/NTNU/reconstruction/{filename_prefix}/{nuc}/mean_of_projs_near_pillars.npy", mean_of_nb_projs)
+    np.save(os.path.join(out_dir, "mean_of_projs_near_pillars.npy"), mean_of_nb_projs)
 
     # Plot: avg. projection around pillars
     fig, ax = plt.subplots(1, 1, figsize=(5, 5))
@@ -634,7 +641,7 @@ if __name__ == "__main__":
     mean_of_outer_projs = np.zeros(outer_projs[0].shape)
     for i in range(len(outer_projs)):
         mean_of_outer_projs += outer_projs[i] / len(outer_projs)
-    np.save(f"output/NTNU/reconstruction/{filename_prefix}/{nuc}/mean_of_projs_away_pillars.npy", mean_of_outer_projs)
+    np.save(os.path.join(out_dir, "mean_of_projs_away_pillars.npy"), mean_of_outer_projs)
 
     # Plot: avg. projection away from pillars
     fig, ax = plt.subplots(1, 1, figsize=(5, 5))
