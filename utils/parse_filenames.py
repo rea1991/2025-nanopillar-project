@@ -16,9 +16,16 @@ _RE_EXPERIMENT = r"(?P<experiment>[A-Za-z0-9\-]+)"  # e.g., p4
 _RE_HEIGHT = r"(?P<pillar_height>[A-Za-z0-9\-]+)"  # e.g., 1600nm
 _RE_PITCH = r"(?P<pitch>[A-Za-z0-9\-]+)"  # e.g., 4nm, control
 _RE_IMAGE_NUM = r"(?P<image_number>\d+)"  # image index
+_RE_NUCLEUS_NUM = r"(?P<nucleus_number>nuc[0-9]+)"  # e.g., nuc1, nuc2, nuc10
 _FULL_PATTERN = re.compile(
-    rf"^{_RE_DATE}[_-]+{_RE_SAMPLE_NAME}[_-]+{_RE_SAMPLE_CODE}(?:[_-]+{_RE_EXPERIMENT})?"
-    rf"(?:[_-]+{_RE_HEIGHT})?(?:[_-]+{_RE_PITCH})?(?:[_-]+{_RE_IMAGE_NUM})?",
+    rf"^{_RE_DATE}"
+    rf"[_-]+{_RE_SAMPLE_NAME}"
+    rf"[_-]+{_RE_SAMPLE_CODE}"
+    rf"(?:[_-]+{_RE_EXPERIMENT})?"
+    rf"(?:[_-]+{_RE_HEIGHT})?"
+    rf"(?:[_-]+{_RE_PITCH})?"
+    rf"(?:[_-]+{_RE_IMAGE_NUM})?"
+    rf"(?:[_-]+{_RE_NUCLEUS_NUM})?",  # e.g., _nuc1, -nuc10
     re.IGNORECASE,
 )
 
@@ -115,6 +122,7 @@ def parse_filename_tokens(name: str) -> Dict[str, Optional[str]]:
         "pillar_height": None,
         "pitch": None,
         "image_number": None,
+        "nucleus_number": None,
         "filename": name,
     }
 
