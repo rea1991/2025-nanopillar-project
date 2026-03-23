@@ -1,4 +1,6 @@
+import argparse
 import os
+import pathlib
 import sys
 from typing import Optional, Tuple
 
@@ -6,20 +8,102 @@ import cv2
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
+import pymeshlab
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import LinearSegmentedColormap, Normalize
+from numpy.typing import NDArray
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
+from scipy.spatial import cKDTree
 
 THIS_DIR = os.path.dirname(__file__)
-COLORMAP_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", "utils"))
-sys.path.append(COLORMAP_DIR)
+UTILS_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", "utils"))
+sys.path.append(UTILS_DIR)
 import meshlab_colormap
+import parse_filenames
 
-matplotlib.use("TkAgg")  # plot in top-left corner
-import pymeshlab
-from numpy.typing import NDArray
-from scipy.spatial import cKDTree
+CURVATURE_IDX = {
+    "mean_curvature": 0,
+    "gauss_curvature": 1,
+    "min_curvature": 2,
+    "max_curvature": 3,
+    "shape_index": 4,
+    "curvedness": 5,
+}
+
+
+def make_cli() -> argparse.ArgumentParser:
+    def existing_mesh_file(arg: str) -> pathlib.Path:
+        p = pathlib.Path(arg)
+        if not p.exists():
+            raise argparse.ArgumentTypeError(f"Mesh file not found: {arg}")
+        if p.suffix.lower() not in (".ply", ".obj", ".stl"):
+            raise argparse.ArgumentTypeError(f"Mesh file '{arg}' must have a .ply, .obj or .stl extension.")
+        return p
+
+    def existing_curv_file(arg: str) -> pathlib.Path:
+        p = pathlib.Path(arg)
+        if not p.exists():
+            raise argparse.ArgumentTypeError(f"Curvature file not found: {arg}")
+        if p.suffix.lower() != ".npy":
+            raise argparse.ArgumentTypeError(f"Curvature file '{arg}' must have a .npy extension.")
+        return p
+
+    def existing_pillar_coords_file(arg: str) -> pathlib.Path:
+        p = pathlib.Path(arg)
+        if not p.exists():
+            raise argparse.ArgumentTypeError(f"Pillar coordinates file not found: {arg}")
+        if p.suffix.lower() != ".npz":
+            raise argparse.ArgumentTypeError(f"Pillar coordinates file '{arg}' must have a .npz extension.")
+        return p
+
+    def existing_output_dir(arg: str) -> pathlib.Path:
+        p = pathlib.Path(arg)
+        if not p.exists():
+            raise argparse.ArgumentTypeError(f"Output directory does not exist: {arg}")
+        if not p.is_dir():
+            raise argparse.ArgumentTypeError(f"Output path is not a directory: {arg}")
+        return p
+
+    cli = argparse.ArgumentParser(
+        description=("Compute average projection of curvature values, around and away from pillar coordinates.")
+    )
+
+    cli.add_argument(
+        "--mesh",
+        required=True,
+        type=existing_mesh_file,
+        help="Input surface mesh (accepted formats: .ply, .obj, .stl).",
+    )
+    cli.add_argument(
+        "--curv-values",
+        required=True,
+        type=existing_curv_file,
+        help="Curvature matrix in .npy format.",
+    )
+    cli.add_argument(
+        "--pillar-coords",
+        required=True,
+        type=existing_pillar_coords_file,
+        help="Pillar coordinates file in .npz format, e.g., *_pillar_physical_coords.npz.",
+    )
+    cli.add_argument(
+        "--curv-type",
+        required=True,
+        choices=list(CURVATURE_IDX.keys()),
+        help=(
+            "Type of curvature to visualize. Possible choices: mean_curvature, gauss_curvature, "
+            "min_curvature, max_curvature, shape_index, curvedness."
+        ),
+    )
+    cli.add_argument(
+        "--out-dir",
+        required=True,
+        type=existing_output_dir,
+        help="Output directory where results will be stored.",
+    )
+
+    return cli
 
 
 def points_within_epsilon(p1: NDArray[float], p2: NDArray[float], epsilon: float) -> NDArray[int]:
@@ -60,7 +144,7 @@ def points_within_epsilon(p1: NDArray[float], p2: NDArray[float], epsilon: float
 
 def plot_meshlab_projection(
     proj: NDArray[float],
-    verts_curvs: NDArray[float],
+    curvs: NDArray[float],
     cmap_full_data_range: Optional[bool] = True,
     plo: Optional[float] = 10.0,
     phi: Optional[float] = 90.0,
@@ -72,11 +156,11 @@ def plot_meshlab_projection(
     ----------
     proj: NDArray[float]
         2D array to be mapped to RGBA colors (e.g., the projection/image to show).
-    verts_curvs: NDArray[float]
+    curvs: NDArray[float]
         1D or flat array of scalar values used to compute percentiles and the full data range for the colormap
         normalization.
     cmap_full_data_range: bool, optional
-        If True, build a composite colormap over the full data range of ``verts_curvs``, with red/blue clamping outside
+        If True, build a composite colormap over the full data range of ``curvs``, with red/blue clamping outside
         the [``plo``, ``phi``] percentiles. If False, use only the interior ramp corresponding to [``minq``, ``maxq``]
         (the percentile cutoffs).
     plo: float, optional
@@ -97,9 +181,9 @@ def plot_meshlab_projection(
     # 1) Base MeshLab ramp
     meshlab_cmap = meshlab_colormap.get_meshlab_cmap()
 
-    # 2) Compute percentile-based clipping range from verts_curvs
-    minq = float(np.percentile(verts_curvs, plo))
-    maxq = float(np.percentile(verts_curvs, phi))
+    # 2) Compute percentile-based clipping range from curvs
+    minq = float(np.percentile(curvs, plo))
+    maxq = float(np.percentile(curvs, phi))
 
     # Use color_ramp_array to produce the RGBA image with clamping
     rgba_proj = meshlab_colormap.color_ramp_array(
@@ -112,8 +196,8 @@ def plot_meshlab_projection(
     # 3) Colormap and normalization for the colorbar
     if cmap_full_data_range:
         # Global range
-        data_min = float(np.min(verts_curvs))
-        data_max = float(np.max(verts_curvs))
+        data_min = float(np.min(curvs))
+        data_max = float(np.max(curvs))
 
         # Positions (0–1) of the percentile cutoffs within the full range
         pos_minq = (minq - data_min) / (data_max - data_min)
@@ -373,7 +457,7 @@ def find_local_neighborhood(
 
 def projected_local_neighborhood(
     verts: NDArray[float],
-    verts_curvs: NDArray[float],
+    curvs: NDArray[float],
     faces: NDArray[int],
     p: NDArray[float],
     l: float,
@@ -399,7 +483,7 @@ def projected_local_neighborhood(
     # Slicing + translation of the spatial coordinates to the first quadrant
     verts_cnt = verts - p
     verts_cnt_in_roi = verts_cnt[closest_vertices_idx] + np.array([0, h / 2, l / 2])
-    verts_curvs_in_roi = verts_curvs[closest_vertices_idx]
+    curvs_in_roi = curvs[closest_vertices_idx]
 
     # Avoid getting neighborhoods too close to the "boundary" of the nucleus
     res = is_p2_surrounded_by_p1_binned(
@@ -411,7 +495,7 @@ def projected_local_neighborhood(
     # Perform projection
     else:
         proj, counts = project_neighborhood(
-            verts_cnt_in_roi, verts_curvs_in_roi, l, h, npix_x=npix_x, npix_y=npix_y, fill_value=-10
+            verts_cnt_in_roi, curvs_in_roi, l, h, npix_x=npix_x, npix_y=npix_y, fill_value=-10
         )
         proj = np.flipud(proj)
 
@@ -435,7 +519,7 @@ def projected_local_neighborhood(
 
             # 2) Projection
             rgba_proj, mappable, cbar_text = plot_meshlab_projection(
-                proj, verts_curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
+                proj, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
             )
             ax1.imshow(rgba_proj, interpolation="nearest")
             cbar = plt.colorbar(mappable, ax=ax1)
@@ -459,18 +543,6 @@ def projected_local_neighborhood(
 
 if __name__ == "__main__":
 
-    cloud_path = "/Users/andreraf/Library/CloudStorage/Dropbox-UiO/Andrea Raffo"
-
-    # Input file
-    date = "250911"
-    experiment = "p5"
-    sample_code = "s2"
-    pillar_height = "1600nm"
-    pitch = "4umpitch"
-    nuc = "nuc2"
-    image_number = "4"
-    target_curvature = "mean_curvature"
-
     # Region for projection
     roi_length = 1.5
     roi_height = 1.5
@@ -481,47 +553,45 @@ if __name__ == "__main__":
     plo, phi = 10.0, 90.0
     # plo, phi = .0001, 99.9999
     cmap_full_data_range = True
-    verbose_plotting = True
+    VERBOSE_PLOTTING = False
     SAVE_PLOTS = True
 
-    # Load mesh
+    parser = make_cli()
+    args = parser.parse_args()
+
+    # Load mesh geometry
     mesh_set = pymeshlab.MeshSet()
-    filename_prefix = f"{date}_HeLaHp1_{sample_code}_{experiment}_{pillar_height}_{pitch}_{image_number}"
-    print(f"Loading mesh: {filename_prefix}, nucleus: {nuc}")
-    mesh_set.load_new_mesh(
-        f"{cloud_path}/2025-bio-image-analysis/NTNU/"
-        f"approximations/{pitch}/{filename_prefix}/{nuc}/ambiguous/surface.ply"
-    )
+    print(f"\nLoading mesh: {args.mesh}")
+    mesh_set.load_new_mesh(str(args.mesh))
     mesh = mesh_set.current_mesh()
-
-    # Load curvatures
-    verts_curvs = np.load(
-        f"{cloud_path}/2025-bio-image-analysis/NTNU/"
-        f"approximations/{pitch}/{filename_prefix}/{nuc}/ambiguous/surface-curvatures.npy",
-        allow_pickle=False,
-    )
-    curv_methods = {
-        0: "mean_curvature",  # H
-        1: "gauss_curvature",  # K
-        2: "min_curvature",  # k_min
-        3: "max_curvature",  # k_max
-        4: "shape_index",  # SI
-        5: "curvedness",  # C
-    }
-    idx_target_curvature = next(k for k, v in curv_methods.items() if v == target_curvature)
-
-    # Load pillar coordinates
-    pillars_coords = np.load(
-        f"/Users/andreraf/Library/CloudStorage/Dropbox-UiO/Andrea Raffo/"
-        f"2025-bio-image-analysis/NTNU/segmentations/All_coordinates/physical_coordinates/"
-        f"{pillar_height}/{pitch}/pillars/"
-        f"{filename_prefix}_{nuc}_pillar_physical_coords.npz"
-    )
-
-    # Extract vertices, faces, and attributes
     verts = np.array(mesh.vertex_matrix())
     faces = np.array(mesh.face_matrix())
-    verts_curvs = verts_curvs[:, idx_target_curvature]
+
+    # Regex components
+    parsed_metadata = parse_filenames.parse_filename_tokens(args.pillar_coords)
+    date = parsed_metadata["date"]
+    experiment = parsed_metadata["experiment"]
+    sample_code = parsed_metadata["sample_code"]
+    pillar_height = parsed_metadata["pillar_height"]
+    pitch = parsed_metadata["pitch"]
+    nuc = parsed_metadata["nucleus_number"]
+    image_number = parsed_metadata["image_number"]
+    target_curvature = args.curv_type
+
+    # Load curvature matrix: shape (N_vertices, 6)
+    curv_matrix = np.load(args.curv_values)
+    idx_target_curvature = CURVATURE_IDX[target_curvature]
+    curvs = curv_matrix[:, idx_target_curvature]
+
+    # Check coherency
+    if verts.shape[0] != curvs.shape[0]:
+        raise ValueError(
+            f"Vertex count mismatch: mesh has {verts.shape[0]} vertices, "
+            f"curvature array has {curvs.shape[0]} values."
+        )
+
+    # Load pillar coordinates
+    pillars_coords = np.load(args.pillar_coords)
 
     # List of projections
     nb_projs = []
@@ -538,7 +608,7 @@ if __name__ == "__main__":
         # Find vertices close to the current pillar than a certain distance
         mask = points_within_epsilon(p1=verts, p2=pillar, epsilon=1)
         verts_near_pillar = verts[mask]
-        # curvs_near_pillar = verts_curvs[mask]
+        # curvs_near_pillar = curvs[mask]
 
         # Store these vertices in an overall list:
         verts_near_pillars = (
@@ -559,14 +629,14 @@ if __name__ == "__main__":
         # projection
         nb_proj = projected_local_neighborhood(
             verts,
-            verts_curvs,
+            curvs,
             faces,
             pillar_barycenter,
             roi_length,
             roi_height,
             npix_x,
             npix_y,
-            generate_plot=verbose_plotting,
+            generate_plot=VERBOSE_PLOTTING,
             cmap_full_data_range=cmap_full_data_range,
         )
         if nb_proj is not None:
@@ -574,20 +644,16 @@ if __name__ == "__main__":
 
         pillars = pillar if pillars is None else np.vstack((pillars, pillar))
 
-    # Create parent directories if they don't exist
-    out_dir = f"output/NTNU/curvatures/{filename_prefix}/{nuc}"
-    os.makedirs(out_dir, exist_ok=True)
-    np.savetxt(os.path.join(out_dir, "pillars.txt"), pillars)
-
+    np.savetxt(os.path.join(args.out_dir, "pillars.txt"), pillars)
     mean_of_nb_projs = np.zeros(nb_projs[0].shape)
     for i in range(len(nb_projs)):
         mean_of_nb_projs += nb_projs[i] / len(nb_projs)
-    np.save(os.path.join(out_dir, "mean_of_projs_near_pillars.npy"), mean_of_nb_projs)
+    np.save(os.path.join(args.out_dir, "mean_of_projs_near_pillars.npy"), mean_of_nb_projs)
 
     # Plot: avg. projection around pillars
     fig, ax = plt.subplots(1, 1, figsize=(5, 5))
     rgba_mean_of_nb_projs, mappable, cbar_text = plot_meshlab_projection(
-        mean_of_nb_projs, verts_curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
+        mean_of_nb_projs, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
     )
     ax.imshow(rgba_mean_of_nb_projs, interpolation="nearest")
     cbar = plt.colorbar(mappable, ax=ax)
@@ -595,7 +661,7 @@ if __name__ == "__main__":
     ax.set_title("Mean projection around pillars")
     ax.axis("off")  # hide pixel axes; remove if you want them visible
     if SAVE_PLOTS:
-        fig.savefig(os.path.join(out_dir, "mean_of_projs_near_pillars.png"), dpi=300)
+        fig.savefig(os.path.join(args.out_dir, "mean_of_projs_near_pillars.png"), dpi=300)
         plt.close(fig)
     else:
         plt.show()
@@ -610,7 +676,7 @@ if __name__ == "__main__":
     new_pts = np.column_stack((np.full((new_pts.shape[0], 1), pillars_barycenters[:, 0].mean()), new_pts))
 
     # Plot sampling
-    if verbose_plotting:
+    if VERBOSE_PLOTTING:
         fig, ax = plt.subplots(figsize=(6, 6))
         ax.scatter(pillars_barycenters[:, 2], pillars_barycenters[:, 1], c="C0", label="original points")
         ax.scatter(new_pts[:, 2], new_pts[:, 1], c="C3", s=80, marker="X", label="sampled points")
@@ -639,10 +705,8 @@ if __name__ == "__main__":
         ax.legend(loc="center left", bbox_to_anchor=(1, 0.5), frameon=True)
 
         # Plot in top-left corner
-        manager = plt.get_current_fig_manager()
-        manager.window.wm_geometry("+0+0")  # top-left
         if SAVE_PLOTS:
-            fig.savefig(os.path.join(out_dir, "sampling.png"), dpi=300)
+            fig.savefig(os.path.join(args.out_dir, "sampling.png"), dpi=300)
             plt.close(fig)
         else:
             plt.show()
@@ -652,14 +716,14 @@ if __name__ == "__main__":
     for new_pt in new_pts:
         outer_proj = projected_local_neighborhood(
             verts,
-            verts_curvs,
+            curvs,
             faces,
             new_pt,
             roi_length,
             roi_height,
             npix_x,
             npix_y,
-            generate_plot=verbose_plotting,
+            generate_plot=VERBOSE_PLOTTING,
         )
         if outer_proj is not None:
             outer_projs.append(outer_proj)
@@ -668,12 +732,12 @@ if __name__ == "__main__":
     mean_of_outer_projs = np.zeros(outer_projs[0].shape)
     for i in range(len(outer_projs)):
         mean_of_outer_projs += outer_projs[i] / len(outer_projs)
-    np.save(os.path.join(out_dir, "mean_of_projs_away_pillars.npy"), mean_of_outer_projs)
+    np.save(os.path.join(args.out_dir, "mean_of_projs_away_pillars.npy"), mean_of_outer_projs)
 
     # Plot: avg. projection away from pillars
     fig, ax = plt.subplots(1, 1, figsize=(5, 5))
     rgba_mean_of_outer_projs, mappable, cbar_text = plot_meshlab_projection(
-        mean_of_outer_projs, verts_curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
+        mean_of_outer_projs, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
     )
     ax.imshow(rgba_mean_of_outer_projs, interpolation="nearest")
     cbar = plt.colorbar(mappable, ax=ax)
@@ -681,7 +745,7 @@ if __name__ == "__main__":
     ax.set_title("Mean projection between pillars")
     ax.axis("off")  # hide pixel axes; remove if you want them visible
     if SAVE_PLOTS:
-        fig.savefig(os.path.join(out_dir, "mean_of_projs_away_pillars.png"), dpi=300)
+        fig.savefig(os.path.join(args.out_dir, "mean_of_projs_away_pillars.png"), dpi=300)
         plt.close(fig)
     else:
         plt.show()
@@ -694,13 +758,13 @@ if __name__ == "__main__":
     img2 = ax[1].imshow(rgba_mean_of_outer_projs, interpolation="nearest")
     ax[1].set_title("Away pillars")
     ax[1].axis("off")  # hide pixel axes; remove if you want them visible
-    norm = Normalize(vmin=verts_curvs.min(), vmax=verts_curvs.max())
+    norm = Normalize(vmin=curvs.min(), vmax=curvs.max())
     cbar = plt.colorbar(mappable, ax=ax, orientation="horizontal", fraction=0.05, pad=0.08)
     cbar.set_label(cbar_text)
     if SAVE_PLOTS:
-        fig.savefig(os.path.join(out_dir, "mean_of_projs_around_vs_away.png"), dpi=300)
+        fig.savefig(os.path.join(args.out_dir, "mean_of_projs_around_vs_away.png"), dpi=300)
         plt.close(fig)
     else:
         plt.show()
 
-    print(f"Output saved to output/NTNU/reconstruction/{filename_prefix}/{nuc}/")
+    print(f"Output saved to {args.out_dir}")
