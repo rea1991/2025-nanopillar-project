@@ -100,8 +100,9 @@ def make_cli() -> argparse.ArgumentParser:
     cli.add_argument(
         "--out-dir",
         required=True,
-        type=existing_output_dir,
-        help="Output directory where results will be stored.",
+        type=pathlib.Path,
+        help="Output directory where results will be stored.\n"
+        "If the specified folder does not already exist, it will be created.",
     )
 
     return cli
@@ -420,7 +421,7 @@ def find_local_neighborhood(
     adj = csr_matrix((data, (rows, cols)), shape=(n_vertices, n_vertices))
 
     # 3) Find connected components (i.e., the sub-meshes)
-    n_comp, labels_raw = connected_components(csgraph=adj, directed=False)
+    _, labels_raw = connected_components(csgraph=adj, directed=False)
 
     # Initialize labels: 0 = outside/isolated; >0 = valid component
     labels = np.zeros(n_vertices, dtype=int)
@@ -452,8 +453,11 @@ def find_local_neighborhood(
         comp_min_dist[cid] = dists[comp_verts_idx].min()
     closest_component_id, _ = min(comp_min_dist.items(), key=lambda kv: kv[1])
 
+    # Indices of vertices in that component (in the original mesh)
+    submesh_vertex_indices = np.where(labels == closest_component_id)[0]
+
     # Return indices of vertices in that component
-    return np.where(labels == closest_component_id)[0]
+    return submesh_vertex_indices
 
 
 def projected_local_neighborhood(
@@ -543,6 +547,8 @@ def projected_local_neighborhood(
 
 
 if __name__ == "__main__":
+
+    print("")
 
     # Region for projection
     roi_length = 1.5
