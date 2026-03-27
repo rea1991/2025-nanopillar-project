@@ -19,6 +19,7 @@ from scipy.spatial import cKDTree
 THIS_DIR = os.path.dirname(__file__)
 UTILS_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", "utils"))
 sys.path.append(UTILS_DIR)
+import linear_algebra
 import meshlab_colormap
 import parse_filenames
 
@@ -559,13 +560,22 @@ if __name__ == "__main__":
     parser = make_cli()
     args = parser.parse_args()
 
+    # Create the output folder if not existing
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+
     # Load mesh geometry
     mesh_set = pymeshlab.MeshSet()
-    print(f"\nLoading mesh: {args.mesh}")
     mesh_set.load_new_mesh(str(args.mesh))
     mesh = mesh_set.current_mesh()
     verts = np.array(mesh.vertex_matrix())
     faces = np.array(mesh.face_matrix())
+
+    # Alpha-wrap:
+    alpha_wrap = pymeshlab.MeshSet()
+    alpha_wrap.add_mesh(pymeshlab.Mesh(vertex_matrix=verts, face_matrix=faces))
+    alpha_wrap.generate_alpha_wrap(alpha=pymeshlab.PercentageValue(20))
+    verts_alpha_wrap = np.array(alpha_wrap.current_mesh().vertex_matrix())
+    faces_alpha_wrap = np.array(alpha_wrap.current_mesh().face_matrix())
 
     # Regex components
     parsed_metadata = parse_filenames.parse_filename_tokens(args.pillar_coords)
@@ -600,6 +610,8 @@ if __name__ == "__main__":
     pillars = None
     pillars_barycenters = None
     verts_near_pillars = None
+    pillars_projected_on_nucleus = None
+    pillars_projected_on_alpha_wrap = None
     for key in pillars_coords.files:
 
         # Current pillar
@@ -640,11 +652,39 @@ if __name__ == "__main__":
             cmap_full_data_range=cmap_full_data_range,
         )
         if nb_proj is not None:
+
+            # This neighborhood will be stored in a list for averaging
             nb_projs.append(nb_proj)
+
+            # Project barycenter on nuclear surface
+            intersections_nucleus = linear_algebra.mesh_xline_intersection(verts, faces, pillar_barycenter)
+
+            # Project barycenter on alpha wrap
+            intersections_alpha_wrap = linear_algebra.mesh_xline_intersection(
+                verts_alpha_wrap, faces_alpha_wrap, pillar_barycenter
+            )
+            # Keep only intersection points closest to pillars
+            intersections_nucleus = intersections_nucleus[np.argmin(intersections_nucleus[:, 0])]
+            intersections_alpha_wrap = intersections_alpha_wrap[np.argmin(intersections_alpha_wrap[:, 0])]
+
+            # Store these intersection points
+            pillars_projected_on_nucleus = (
+                np.vstack((pillars_projected_on_nucleus, intersections_nucleus))
+                if pillars_projected_on_nucleus is not None
+                else intersections_nucleus
+            )
+            pillars_projected_on_alpha_wrap = (
+                np.vstack((pillars_projected_on_alpha_wrap, intersections_alpha_wrap))
+                if pillars_projected_on_alpha_wrap is not None
+                else intersections_alpha_wrap
+            )
 
         pillars = pillar if pillars is None else np.vstack((pillars, pillar))
 
-    np.savetxt(os.path.join(args.out_dir, "pillars.txt"), pillars)
+    np.savetxt(os.path.join(args.out_dir, "pillars.xyz"), pillars)
+    np.savetxt(os.path.join(args.out_dir, "pillars_projected_on_nucleus.xyz"), pillars_projected_on_nucleus)
+    np.savetxt(os.path.join(args.out_dir, "pillars_projected_on_alpha_wrap.xyz"), pillars_projected_on_alpha_wrap)
+
     mean_of_nb_projs = np.zeros(nb_projs[0].shape)
     for i in range(len(nb_projs)):
         mean_of_nb_projs += nb_projs[i] / len(nb_projs)
@@ -665,6 +705,10 @@ if __name__ == "__main__":
         plt.close(fig)
     else:
         plt.show()
+
+    dists = np.linalg.norm(pillars_projected_on_nucleus - pillars_projected_on_alpha_wrap, axis=1)
+    avg_dist = dists.mean()
+    print(f"The average distance for this nucleus is: {avg_dist.item()}")
 
     ### PSEUDO-RANDOM PROJECTIONS
     from farthest_point_refinement import sample_k_shrunk
