@@ -369,7 +369,7 @@ def is_p2_surrounded_by_p1_binned(p1, p2, band_width=5.0, pad=0.0, bins=8, min_p
     return results
 
 
-def find_local_neighborhood(
+def find_nearest_submesh_in_generalized_cylinder(
     verts: NDArray[float],
     faces: NDArray[int],
     p: NDArray[float],
@@ -475,7 +475,7 @@ def projected_local_neighborhood(
     cmap_full_data_range: bool = True,
 ) -> NDArray[float] | None:
 
-    closest_vertices_idx = find_local_neighborhood(
+    closest_vertices_idx = find_nearest_submesh_in_generalized_cylinder(
         verts,
         faces,
         p,
