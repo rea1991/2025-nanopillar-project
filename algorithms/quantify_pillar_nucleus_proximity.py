@@ -269,11 +269,21 @@ def main() -> None:
         )
 
     fractions = np.array(proximity_ratios, dtype=float)
-    classifications = np.array(classifications, dtype=int)  # may contain nan
+    classifications = np.array(classifications, dtype=float)  # keep as float so np.nan is allowed
 
     # Save summary arrays
-    np.savetxt(args.out_dir / "pillar_proximity_ratios.txt", fractions, fmt="%f", delimiter="")
-    np.savetxt(args.out_dir / "classification_vector.txt", classifications, fmt="%d", delimiter="")
+    np.savetxt(
+        args.out_dir / "pillar_proximity_ratios.txt",
+        fractions,
+        fmt="%f",
+        delimiter="",
+    )
+    np.savetxt(
+        args.out_dir / "classification_vector.txt",
+        classifications,
+        fmt="%.0f",  # prints 0/1; NaNs will be written as 'nan'
+        delimiter="",
+    )
 
     # Save mesh file names in the same order as the vectors above
     mesh_names = np.array([str(m) for m in args.mesh], dtype=object)
@@ -288,7 +298,7 @@ def main() -> None:
     print("  Mesh files:", [define_nucleus_name(m) for m in args.mesh])
     print("  pillar proximity ratio:", fractions)
     print("  classification vector:", classifications)
-    print(f"Statistics saved to: {args.out_dir }")
+    print(f"Statistics and mesh list saved to: {args.out_dir}")
 
 
 if __name__ == "__main__":
