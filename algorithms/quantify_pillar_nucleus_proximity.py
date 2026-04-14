@@ -142,10 +142,10 @@ def compute_pillar_proximity_ratio(
 
         # Save outputs for this mesh/pillar pair
         out_dir.mkdir(parents=True, exist_ok=True)
-        np.savetxt(out_dir / "pillars.xyz", pillars)
-        np.savetxt(out_dir / "pillars_barycenters.xyz", pillars_barycenters)
-        np.savetxt(out_dir / "verts_in_generalized_cylinders.xyz", verts_in_generalized_cylinders)
-        np.savetxt(out_dir / "verts_near_pillars.xyz", verts_near_pillars)
+        np.savetxt(out_dir / "selected_pillars.xyz", pillars)
+        np.savetxt(out_dir / "selected_pillars_barycenters.xyz", pillars_barycenters)
+        np.savetxt(out_dir / "selected_verts_in_generalized_cylinders.xyz", verts_in_generalized_cylinders)
+        np.savetxt(out_dir / "selected_verts_near_pillars.xyz", verts_near_pillars)
 
     return pillar_proximity_ratio
 
@@ -274,6 +274,15 @@ def main() -> None:
     # Save summary arrays
     np.savetxt(args.out_dir / "pillar_proximity_ratios.txt", fractions, fmt="%f", delimiter="")
     np.savetxt(args.out_dir / "classification_vector.txt", classifications, fmt="%d", delimiter="")
+
+    # Save mesh file names in the same order as the vectors above
+    mesh_names = np.array([str(m) for m in args.mesh], dtype=object)
+    np.savetxt(
+        args.out_dir / "mesh_files.txt",
+        mesh_names,
+        fmt="%s",
+        delimiter="",
+    )
 
     print("\nSummary:")
     print("  Mesh files:", [define_nucleus_name(m) for m in args.mesh])
