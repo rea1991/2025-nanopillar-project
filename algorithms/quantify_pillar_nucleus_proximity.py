@@ -1,0 +1,286 @@
+import argparse
+import os
+import pathlib
+import sys
+from dataclasses import dataclass
+from typing import Optional, Sequence, Tuple
+
+import numpy as np
+import pymeshlab
+
+THIS_DIR = os.path.dirname(__file__)
+ALGORITHMS_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", "algorithms"))
+sys.path.append(ALGORITHMS_DIR)
+import local_shape_analysis
+
+
+@dataclass
+class ProcessingParams:
+    roi_length: float = 1.5  # generalized cylinder: length of the rectangular base
+    roi_height: float = 1.5  # generalized cylinder: height of the rectangular base
+    band_width: float = 5.0  # surrounding coverage test: thickness of the band outside the region on each side
+    bins: int = 5  # surrounding coverage test: number of bins per side
+    pad: float = 0.0  # surrounding coverage test: extra margin added along the varying axis
+    min_per_bin: int = 500  # surrounding coverage test: minimum number of points required in each bin
+    epsilon: float = 0.5  # point-cloud proximity test: max distance for a point in p1 to be considered close to p2
+
+
+def compute_pillar_proximity_ratio(
+    mesh_path: pathlib.Path,
+    pillar_coords_path: pathlib.Path,
+    out_dir: Optional[pathlib.Path] = None,
+    params: Optional[ProcessingParams] = None,
+) -> float:
+    """
+    Compute the pillar–mesh proximity ratio for a single (mesh, pillar_coords) pair.
+
+    The function:
+      - loads the nucleus surface mesh and pillar coordinates,
+      - extracts, for each pillar, a local submesh within a generalized cylinder,
+      - discards pillars not under the nucleus surface (surrounding coverage test),
+      - labels each remaining pillar as 'proximal' if any vertex of the local
+        submesh lies within distance epsilon of the pillar point cloud,
+      - returns the ratio of 'proximal' pillars among all considered pillars.
+
+    If out_dir is provided, it also saves:
+      - pillars.xyz
+      - pillars_barycenters.xyz
+      - verts_in_generalized_cylinders.xyz
+      - verts_near_pillars.xyz
+
+    Returns
+    -------
+    pillar_proximity_ratio : float
+        Fraction of considered pillars that are proximal to the mesh surface.
+        NaN if no pillars pass the surrounding coverage test.
+    """
+    if params is None:
+        params = ProcessingParams()
+
+    # Load mesh geometry
+    mesh_set = pymeshlab.MeshSet()
+    mesh_set.load_new_mesh(str(mesh_path))
+    mesh = mesh_set.current_mesh()
+    verts = np.array(mesh.vertex_matrix())
+    faces = np.array(mesh.face_matrix())
+
+    # Load pillar coordinates
+    pillar_coords = np.load(pillar_coords_path)
+
+    # Keep track of relevant pillars
+    selected_pillars = []
+    selected_pillars_barycenters = []
+    selected_verts_in_generalized_cylinders = []
+    selected_verts_near_pillars = []
+    labels_list = []
+
+    for key in pillar_coords.files:
+        # Current pillar
+        pillar = pillar_coords[key]  # shape (N_points_pillar, 3)
+
+        # Compute pillar barycenter
+        pillar_barycenter = np.mean(pillar, axis=0)  # shape (3,)
+
+        # 1) Generalized cylinder around pillar
+        verts_in_generalized_cylinder_idx = local_shape_analysis.find_nearest_submesh_in_generalized_cylinder(
+            verts,
+            faces,
+            pillar_barycenter,
+            params.roi_length,
+            params.roi_height,
+        )
+        verts_in_generalized_cylinder = verts[verts_in_generalized_cylinder_idx]
+        if verts_in_generalized_cylinder.size == 0:
+            # no mesh vertices -> skip pillar entirely
+            continue
+
+        # 2) Surrounding coverage test (y,z only)
+        res = local_shape_analysis.is_p2_surrounded_by_p1_binned(
+            p1=verts[:, 1:],
+            p2=verts_in_generalized_cylinder[:, 1:],
+            band_width=params.band_width,
+            bins=params.bins,
+            pad=params.pad,
+            min_per_bin=params.min_per_bin,
+        )
+        if not res.get("surrounded", True):
+            # this pillar is too close to the boundary -> skip pillar entirely
+            continue
+
+        # 3) Label this pillar
+        selected_pillars.append(pillar)
+        selected_pillars_barycenters.append(pillar_barycenter)
+        selected_verts_in_generalized_cylinders.append(verts_in_generalized_cylinder)
+
+        mask = local_shape_analysis.points_within_epsilon(
+            p1=verts_in_generalized_cylinder,
+            p2=pillar,
+            epsilon=params.epsilon,
+        )
+        has_close_vertex = bool(mask.any())
+        labels_list.append(1 if has_close_vertex else 0)
+
+        # Keep only vertices within epsilon (if you want just near ones)
+        if has_close_vertex:
+            selected_verts_near_pillars.append(verts_in_generalized_cylinder[mask])
+
+    # Fraction of pillars close to the nucleus surface
+    labels = np.asarray(labels_list, dtype=int)
+    pillar_proximity_ratio = labels.mean() if labels.size > 0 else np.nan
+
+    if params is not None:
+        pillars = np.vstack(selected_pillars) if selected_pillars else np.empty((0, 3))
+        pillars_barycenters = (
+            np.vstack(selected_pillars_barycenters) if selected_pillars_barycenters else np.empty((0, 3))
+        )
+        verts_in_generalized_cylinders = (
+            np.vstack(selected_verts_in_generalized_cylinders)
+            if selected_verts_in_generalized_cylinders
+            else np.empty((0, 3))
+        )
+        verts_near_pillars = np.vstack(selected_verts_near_pillars) if selected_verts_near_pillars else np.empty((0, 3))
+
+        # Save outputs for this mesh/pillar pair
+        out_dir.mkdir(parents=True, exist_ok=True)
+        np.savetxt(out_dir / "pillars.xyz", pillars)
+        np.savetxt(out_dir / "pillars_barycenters.xyz", pillars_barycenters)
+        np.savetxt(out_dir / "verts_in_generalized_cylinders.xyz", verts_in_generalized_cylinders)
+        np.savetxt(out_dir / "verts_near_pillars.xyz", verts_near_pillars)
+
+    return pillar_proximity_ratio
+
+
+def make_cli() -> argparse.ArgumentParser:
+    def existing_mesh_file(arg: str) -> pathlib.Path:
+        p = pathlib.Path(arg)
+        if not p.exists():
+            raise argparse.ArgumentTypeError(f"Mesh file not found: {arg}")
+        if p.suffix.lower() not in (".ply", ".obj", ".stl"):
+            raise argparse.ArgumentTypeError(f"Mesh file '{arg}' must have a .ply, .obj or .stl extension.")
+        return p
+
+    def existing_pillar_coords_file(arg: str) -> pathlib.Path:
+        p = pathlib.Path(arg)
+        if not p.exists():
+            raise argparse.ArgumentTypeError(f"Pillar coordinates file not found: {arg}")
+        if p.suffix.lower() != ".npz":
+            raise argparse.ArgumentTypeError(f"Pillar coordinates file '{arg}' must have a .npz extension.")
+        return p
+
+    cli = argparse.ArgumentParser(
+        description=(
+            "Compute, for one or more nucleus meshes, the fraction of pillars that are in "
+            "proximity of the mesh surface.\n\n"
+            "For each (mesh, pillar_coords) pair, this script:\n"
+            "  1. Loads a 3D surface mesh of a nucleus.\n"
+            "  2. Loads pillar coordinates from a .npz file.\n"
+            "  3. For each pillar, extracts a local submesh in a generalized cylinder (rectangular base).\n"
+            "  4. Discards pillars not under the nucleus.\n"
+            "  5. Labels remaining pillars as 'proximal' if any vertex lies within a "
+            "     distance epsilon of the pillar.\n"
+            "  6. Computes the pillar proximity ratio (fraction of pillars labeled as proximal to the nucleus).\n"
+            "  7. Saves per-pair point clouds and a global summary."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    cli.add_argument(
+        "--mesh",
+        required=True,
+        type=existing_mesh_file,
+        nargs="+",
+        help="One or more input surface meshes (accepted formats: .ply, .obj, .stl).",
+    )
+
+    cli.add_argument(
+        "--pillar-coords",
+        required=True,
+        type=existing_pillar_coords_file,
+        nargs="+",
+        help="One or more pillar coordinate files in .npz format, "
+        "e.g., *_pillar_physical_coords.npz. Must match number of meshes.",
+    )
+
+    cli.add_argument(
+        "--out-dir",
+        required=True,
+        type=pathlib.Path,  # let us create it if needed
+        help="Output directory where per-mesh results and summary will be stored.",
+    )
+
+    cli.add_argument(
+        "--threshold",
+        type=float,
+        default=0.5,
+        help=(
+            "Threshold on the pillar proximity ratio to obtain a 0/1 classification per mesh. "
+            "A mesh is classified as 1 if its proximity ratio >= threshold."
+        ),
+    )
+    return cli
+
+
+def main() -> None:
+    params = ProcessingParams()
+    parser = make_cli()
+    args = parser.parse_args()
+    print("")
+
+    # Basic consistency check: meshes and pillar files must pair up
+    if len(args.mesh) != len(args.pillar_coords):
+        parser.error(
+            f"--mesh (got {len(args.mesh)}) and --pillar-coords "
+            f"(got {len(args.pillar_coords)}) must have the same length."
+        )
+
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+
+    proximity_ratios = []
+    classifications = []
+
+    def define_nucleus_name(mesh_path: pathlib.Path) -> str:
+        # mesh_path = .../260204_HeLa_HP1aGFP_REP2_6h_1000nm_3umpitch_Z_stack4/nuc2/surface.ply
+        nuc_dir = mesh_path.parent.name  # "nuc2"
+        experiment_dir = mesh_path.parent.parent.name  # "260204_HeLa_HP1aGFP_REP2_6h_1000nm_3umpitch_Z_stack4"
+        return f"{experiment_dir}_{nuc_dir}"
+
+    for mesh_path, pillar_path in zip(args.mesh, args.pillar_coords):
+
+        pair_out_dir = args.out_dir / define_nucleus_name(mesh_path)
+        pair_out_dir.mkdir(parents=True, exist_ok=True)
+
+        proximity_ratio = compute_pillar_proximity_ratio(
+            mesh_path=mesh_path,
+            pillar_coords_path=pillar_path,
+            out_dir=pair_out_dir,
+            params=params,
+        )
+        proximity_ratios.append(proximity_ratio)
+
+        # Classification based on threshold
+        if np.isnan(proximity_ratio):
+            cls = np.nan
+        else:
+            cls = 1 if proximity_ratio >= args.threshold else 0
+        classifications.append(cls)
+
+        print(
+            f"{define_nucleus_name(mesh_path)}: proximity_ratio = {proximity_ratio:.3f}, "
+            f"class = {cls} (threshold = {args.threshold})"
+        )
+
+    fractions = np.array(proximity_ratios, dtype=float)
+    classifications = np.array(classifications, dtype=int)  # may contain nan
+
+    # Save summary arrays
+    np.savetxt(args.out_dir / "pillar_proximity_ratios.txt", fractions, fmt="%f", delimiter="")
+    np.savetxt(args.out_dir / "classification_vector.txt", classifications, fmt="%d", delimiter="")
+
+    print("\nSummary:")
+    print("  Mesh files:", [define_nucleus_name(m) for m in args.mesh])
+    print("  pillar proximity ratio:", fractions)
+    print("  classification vector:", classifications)
+    print(f"Statistics saved to: {args.out_dir }")
+
+
+if __name__ == "__main__":
+    main()
