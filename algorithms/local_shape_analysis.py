@@ -135,9 +135,9 @@ def points_within_epsilon(p1: NDArray[float], p2: NDArray[float], epsilon: float
     assert p2.ndim == 2 and p2.shape[1] == 3
 
     if len(p1) == 0:
-        return np.zeros(len(p1), dtype=bool)
+        return np.zeros(0, dtype=bool)
     if len(p2) == 0:
-        return np.zeros(len(p2), dtype=bool)
+        return np.zeros(len(p1), dtype=bool)
 
     # kd-tree for quick nearest-neighbor lookup
     tree = cKDTree(p2)
