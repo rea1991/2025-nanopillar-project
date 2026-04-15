@@ -32,7 +32,8 @@ def assess_pillar_nucleus_contact(
     pillar: NDArray[float],
     p: NDArray[float],
     params: object,
-) -> Tuple[bool, int, Optional[NDArray[float]]]:
+    apply_proximity_criterion: bool = True,
+) -> Tuple[bool, Optional[int], Optional[NDArray[int]]]:
     """
     Process a single pillar w.r.t. the nucleus surface:
       1) Find the sub-mesh in generalized cylinder (defined from the pillar barycenter `p`) that is closest to `p`, if
@@ -45,11 +46,11 @@ def assess_pillar_nucleus_contact(
     -------
     keep_pillar: bool
         False if the pillar should be skipped entirely.
-    is_pillar_close: int
+    is_pillar_close: int or None
         1 if the pillar is deemed to be close enough to the nucleus surface, 0 otherwise.
         This label is meaningful ONLY if keep_pillar is True.
-    verts_in_generalized_cylinder: NDArray[float] or None
-        The vertices in the sub-mesh, or None if skipped.
+    idx: NDArray[int] or None
+        Indices of the vertices in the sub-mesh, or None if skipped.
     """
 
     # 1) Generalized cylinder around given point p (e.g., pillar barycenter)
@@ -76,18 +77,22 @@ def assess_pillar_nucleus_contact(
     )
     if not res.get("surrounded", True):
         # this pillar is too close to the boundary -> skip pillar entirely
-        return False, 0, verts_in_generalized_cylinder
+        return False, 0, idx
 
     # 3) Label this pillar
-    mask = local_shape_analysis.points_within_epsilon(
-        p1=verts_in_generalized_cylinder,
-        p2=pillar,
-        epsilon=params.epsilon,
-    )
-    has_close_vertex = bool(mask.any())
-    is_pillar_close = 1 if has_close_vertex else 0
+    if apply_proximity_criterion:
+        mask = local_shape_analysis.points_within_epsilon(
+            p1=verts_in_generalized_cylinder,
+            p2=pillar,
+            epsilon=params.epsilon,
+        )
+        is_pillar_close = int(bool(mask.any()))
 
-    return True, is_pillar_close, verts_in_generalized_cylinder
+    else:
+        # proximity criterion is intentionally skipped
+        is_pillar_close = None
+
+    return True, is_pillar_close, idx
 
 
 def compute_pillar_proximity_ratio(
@@ -147,7 +152,7 @@ def compute_pillar_proximity_ratio(
         pillar_barycenter = np.mean(pillar, axis=0)  # shape (3,)
 
         # Assess pillar proximity to the nucleus surface
-        keep_pillar, is_pillar_close, verts_in_generalized_cylinder = assess_pillar_nucleus_contact(
+        keep_pillar, is_pillar_close, verts_in_generalized_cylinder_idx = assess_pillar_nucleus_contact(
             verts=verts,
             faces=faces,
             pillar=pillar,
@@ -156,6 +161,7 @@ def compute_pillar_proximity_ratio(
         )
         if not keep_pillar:
             continue
+        verts_in_generalized_cylinder = verts[verts_in_generalized_cylinder_idx, :]
 
         # Keep track of relevant data
         labels_list.append(is_pillar_close)
