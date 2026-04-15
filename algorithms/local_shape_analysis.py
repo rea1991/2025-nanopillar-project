@@ -18,10 +18,13 @@ from scipy.spatial import cKDTree
 
 THIS_DIR = os.path.dirname(__file__)
 UTILS_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", "utils"))
+ALGORITHMS_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", "algorithms"))
 sys.path.append(UTILS_DIR)
+sys.path.append(ALGORITHMS_DIR)
 import linear_algebra
 import meshlab_colormap
 import parse_filenames
+import quantify_pillar_nucleus_proximity as qpnp
 
 CURVATURE_IDX = {
     "mean_curvature": 0,
@@ -466,115 +469,100 @@ def projected_local_neighborhood(
     verts: NDArray[float],
     curvs: NDArray[float],
     faces: NDArray[int],
+    pillar: NDArray[float],
     p: NDArray[float],
     l: float,
     h: float,
     npix_x: int,
     npix_y: int,
-    keep_within_distance=False,
+    apply_proximity_criterion=False,
     generate_plot: bool = False,
     cmap_full_data_range: bool = True,
 ) -> Tuple[Optional[NDArray[float]], bool]:
 
-    # The following variable is introduced: is_p_under_mesh
-    # When True, it means that the input point p is away from the under the nucleus and away from its boundary
+    params = qpnp.ProcessingParams()
 
-    # Find vertices of the submesh inside a generalized cylinder that is closest to a given point
-    verts_in_generalized_cylinder_idx = find_nearest_submesh_in_generalized_cylinder(
-        verts,
-        faces,
-        p,
+    keep_pillar, is_pillar_close, verts_in_generalized_cylinder_idx = qpnp.assess_pillar_nucleus_contact(
+        verts=verts,
+        faces=faces,
+        pillar=pillar,
+        p=p,
+        params=params,
+        apply_proximity_criterion=apply_proximity_criterion,
+    )
+
+    # Step 1–2 failed: p is not under the mesh / too close to boundary
+    if not keep_pillar:
+        is_p_under_mesh = False
+        return None, is_p_under_mesh
+
+    # Step 3: we are under the mesh, but too far from surface
+    if is_pillar_close == 0 and apply_proximity_criterion:
+        is_p_under_mesh = True
+        return None, is_p_under_mesh
+
+    # From here: p is under mesh, away from boundary, AND close to the surface
+    verts_in_roi = verts[verts_in_generalized_cylinder_idx]
+    verts_cnt_in_roi = verts_in_roi - p + np.array([0, h / 2, l / 2])
+    curvs_in_roi = curvs[verts_in_generalized_cylinder_idx]
+
+    proj, counts = project_neighborhood(
+        verts_cnt_in_roi,
+        curvs_in_roi,
         l,
         h,
+        npix_x=npix_x,
+        npix_y=npix_y,
+        fill_value=-10,
     )
+    proj = np.flipud(proj)
+    is_p_under_mesh = True
 
-    # If no mesh vertices in this generalized cylinder, skip this pillar entirely
-    verts_in_generalized_cylinder = verts[verts_in_generalized_cylinder_idx]
-    if verts_in_generalized_cylinder.size == 0:
-        is_p_under_mesh = False
-        return None, is_p_under_mesh
+    if generate_plot:
+        fig, axes = plt.subplots(1, 2, figsize=(8, 6))
+        ax0, ax1 = axes
 
-    # Avoid getting neighborhoods too close to the "boundary" of the nucleus
-    res = is_p2_surrounded_by_p1_binned(
-        p1=verts[:, 1:], p2=verts_in_generalized_cylinder[:, 1:], band_width=5.0, bins=5, pad=0.0, min_per_bin=500
-    )
-    if not res.get("surrounded", True):
-        is_p_under_mesh = False
-        return None, is_p_under_mesh
-    else:
-
-        # Check if any vertex in the generalized cylinder is within epsilon of the barycenter
-        # p1 = verts_in_generalized_cylinder, p2 = {pillar_barycenter}
-        mask = points_within_epsilon(
-            p1=verts_in_generalized_cylinder,
-            p2=p[None, :],
-            epsilon=1,
+        # 1) Scatterplot
+        ax0.scatter(verts[:, 2], verts[:, 1], color="red", s=0.05, label="verts", alpha=0.25)
+        ax0.scatter(
+            verts_in_roi[:, 2],
+            verts_in_roi[:, 1],
+            color="green",
+            s=1,
+            alpha=0.5,
+            label="patch",
         )
-        has_close_vertex = bool(mask.any())
-        if not keep_within_distance:  # in this case, the distance criterion is skipped
-            has_close_vertex = True
+        ax0.scatter(p[2], p[1], color="black", s=5, label="centroid")
 
-        if not has_close_vertex:
-            is_p_under_mesh = True
-            return None, is_p_under_mesh
-        else:
+        ax0.set_xlabel("x")
+        ax0.set_ylabel("y")
+        ax0.set_title("2D scatter plot")
+        ax0.grid(True)
+        ax0.axis("equal")
+        ax0.legend(loc="best")
 
-            # Slicing + translation of the spatial coordinates to the first quadrant
-            verts_cnt = verts - p
-            verts_cnt_in_roi = verts_cnt[verts_in_generalized_cylinder_idx] + np.array([0, h / 2, l / 2])
-            curvs_in_roi = curvs[verts_in_generalized_cylinder_idx]
-            proj, counts = project_neighborhood(
-                verts_cnt_in_roi, curvs_in_roi, l, h, npix_x=npix_x, npix_y=npix_y, fill_value=-10
-            )
-            proj = np.flipud(proj)
-            is_p_under_mesh = True
+        # 2) Projection
+        rgba_proj, mappable, cbar_text = plot_meshlab_projection(
+            proj, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
+        )
+        ax1.imshow(rgba_proj, interpolation="nearest")
+        cbar = plt.colorbar(mappable, ax=ax1)
+        cbar.set_label(cbar_text)
+        ax1.set_title("Projection")
+        ax1.axis("off")
+        plt.tight_layout()
+        plt.show()
 
-            # Optional plot
-            if generate_plot:
-                fig, axes = plt.subplots(1, 2, figsize=(8, 6))
-                ax0, ax1 = axes
-
-                # 1) Scatterplot
-                ax0.scatter(verts[:, 2], verts[:, 1], color="red", s=0.05, label="verts", alpha=0.25)
-                ax0.scatter(
-                    verts_in_generalized_cylinder[:, 2],
-                    verts_in_generalized_cylinder[:, 1],
-                    color="green",
-                    s=1,
-                    alpha=0.5,
-                    label="patch",
-                )
-                ax0.scatter(p[2], p[1], color="black", s=5, label="centroid")
-
-                ax0.set_xlabel("x")
-                ax0.set_ylabel("y")
-                ax0.set_title("2D scatter plot")
-                ax0.grid(True)
-                ax0.axis("equal")
-                ax0.legend(loc="best")
-
-                # 2) Projection
-                rgba_proj, mappable, cbar_text = plot_meshlab_projection(
-                    proj, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
-                )
-                ax1.imshow(rgba_proj, interpolation="nearest")
-                cbar = plt.colorbar(mappable, ax=ax1)
-                cbar.set_label(cbar_text)
-                ax1.set_title("Projection")
-                ax1.axis("off")
-                plt.tight_layout()
-                plt.show()
-
-                # # Plot: around pillars
-                # fig, ax = plt.subplots(1, 1, figsize=(5, 5))
-                # ax.imshow(rgba_proj, interpolation="nearest")
-                # cbar = plt.colorbar(mappable, ax=ax)
-                # cbar.set_label(cbar_text)
-                # ax.set_title("Projection")
-                # ax.axis("off")
-                # plt.tight_layout()
-                # plt.show()
-            return proj, is_p_under_mesh
+        # # Plot: around pillars
+        # fig, ax = plt.subplots(1, 1, figsize=(5, 5))
+        # ax.imshow(rgba_proj, interpolation="nearest")
+        # cbar = plt.colorbar(mappable, ax=ax)
+        # cbar.set_label(cbar_text)
+        # ax.set_title("Projection")
+        # ax.axis("off")
+        # plt.tight_layout()
+        # plt.show()
+    return proj, is_p_under_mesh
 
 
 if __name__ == "__main__":
@@ -591,7 +579,7 @@ if __name__ == "__main__":
     plo, phi = 10.0, 90.0
     # plo, phi = .0001, 99.9999
     cmap_full_data_range = True
-    VERBOSE_PLOTTING = True
+    VERBOSE_PLOTTING = False
     SAVE_PLOTS = True
 
     parser = make_cli()
@@ -656,11 +644,6 @@ if __name__ == "__main__":
 
         # Compute pillar barycenter
         pillar_barycenter = np.mean(pillar, axis=0)
-        pillars_barycenters = (
-            np.vstack((pillars_barycenters, pillar_barycenter))
-            if pillars_barycenters is not None
-            else pillar_barycenter
-        )
 
         # We extract a square region of interest around the barycenter of the pillar that will be used for the
         # projection
@@ -668,12 +651,13 @@ if __name__ == "__main__":
             verts,
             curvs,
             faces,
+            pillar,
             pillar_barycenter,
             roi_length,
             roi_height,
             npix_x,
             npix_y,
-            keep_within_distance=True,
+            apply_proximity_criterion=True,
             generate_plot=VERBOSE_PLOTTING,
             cmap_full_data_range=cmap_full_data_range,
         )
@@ -681,6 +665,13 @@ if __name__ == "__main__":
 
             # This neighborhood will be stored in a list for averaging
             nb_projs.append(nb_proj)
+
+            # Store also these for debugging
+            pillars_barycenters = (
+                np.vstack((pillars_barycenters, pillar_barycenter))
+                if pillars_barycenters is not None
+                else pillar_barycenter
+            )
 
         if is_pillar_barycenter_under_nucleus:
 
@@ -709,9 +700,10 @@ if __name__ == "__main__":
 
         pillars = pillar if pillars is None else np.vstack((pillars, pillar))
 
-    np.savetxt(os.path.join(args.out_dir, "pillars.xyz"), pillars)
-    np.savetxt(os.path.join(args.out_dir, "pillars_projected_on_nucleus.xyz"), pillars_projected_on_nucleus)
-    np.savetxt(os.path.join(args.out_dir, "pillars_projected_on_alpha_wrap.xyz"), pillars_projected_on_alpha_wrap)
+    # np.savetxt(os.path.join(args.out_dir, "pillars.xyz"), pillars)
+    # np.savetxt(os.path.join(args.out_dir, "pillars_barycenters.xyz"), pillars_barycenters)
+    # np.savetxt(os.path.join(args.out_dir, "pillars_projected_on_nucleus.xyz"), pillars_projected_on_nucleus)
+    # np.savetxt(os.path.join(args.out_dir, "pillars_projected_on_alpha_wrap.xyz"), pillars_projected_on_alpha_wrap)
 
     if len(nb_projs) > 0:
         mean_of_nb_projs = np.zeros(nb_projs[0].shape)
@@ -791,12 +783,13 @@ if __name__ == "__main__":
             verts,
             curvs,
             faces,
+            new_pt[None, :],
             new_pt,
             roi_length,
             roi_height,
             npix_x,
             npix_y,
-            keep_within_distance=False,
+            apply_proximity_criterion=False,
             generate_plot=VERBOSE_PLOTTING,
         )
         if outer_proj is not None:
