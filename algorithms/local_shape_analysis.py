@@ -303,8 +303,16 @@ def project_neighborhood(verts_in_roi, cols_in, roi_length, roi_height, npix_x=1
     else:
         raise ValueError(f"Unexpected number of channels: {n_channels}")
 
-    # mask where we had fill_value (assumes fv is the "invalid" code)
-    mask = np.all(img_3 == fv[0], axis=2).astype("uint8")
+    # mask where we had fill_value
+    # If fv has fewer than 3 channels, repeat; if more, truncate
+    if fv.ndim == 0:
+        fv_3 = np.repeat(fv[None], 3, axis=0)
+    else:
+        if fv.size < 3:
+            fv_3 = np.repeat(fv, 3)[:3]
+        else:
+            fv_3 = fv[:3]
+    mask = np.all(img_3 == fv_3[None, None, :], axis=2).astype("uint8")
 
     # OpenCV expects 0..255 uint8
     img_input = (img_3 * 255.0).round().clip(0, 255).astype("uint8")
