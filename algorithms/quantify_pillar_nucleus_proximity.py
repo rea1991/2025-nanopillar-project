@@ -7,6 +7,7 @@ from typing import Optional, Sequence, Tuple
 
 import numpy as np
 import pymeshlab
+from numpy.typing import NDArray
 
 THIS_DIR = os.path.dirname(__file__)
 ALGORITHMS_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", "algorithms"))
@@ -23,6 +24,70 @@ class ProcessingParams:
     pad: float = 0.0  # surrounding coverage test: extra margin added along the varying axis
     min_per_bin: int = 500  # surrounding coverage test: minimum number of points required in each bin
     epsilon: float = 0.5  # point-cloud proximity test: max distance for a point in p1 to be considered close to p2
+
+
+def assess_pillar_nucleus_contact(
+    verts: NDArray[float],
+    faces: NDArray[int],
+    pillar: NDArray[float],
+    p: NDArray[float],
+    params: object,
+) -> Tuple[bool, int, Optional[NDArray[float]]]:
+    """
+    Process a single pillar w.r.t. the nucleus surface:
+      1) Find the sub-mesh in generalized cylinder (defined from the pillar barycenter `p`) that is closest to `p`, if
+         any.
+      2) Check surrounding coverage (y,z only): only pillars under the nucleus surface and away from its boundary
+         (w.r.t. a Cartesian projection) are considered.
+      3) Determine label based on proximity between pillar and nucleus surface.
+
+    Returns
+    -------
+    keep_pillar: bool
+        False if the pillar should be skipped entirely.
+    is_pillar_close: int
+        1 if the pillar is deemed to be close enough to the nucleus surface, 0 otherwise.
+        This label is meaningful ONLY if keep_pillar is True.
+    verts_in_generalized_cylinder: NDArray[float] or None
+        The vertices in the sub-mesh, or None if skipped.
+    """
+
+    # 1) Generalized cylinder around given point p (e.g., pillar barycenter)
+    idx = local_shape_analysis.find_nearest_submesh_in_generalized_cylinder(
+        verts,
+        faces,
+        p,
+        params.roi_length,
+        params.roi_height,
+    )
+    verts_in_generalized_cylinder = verts[idx]
+    if verts_in_generalized_cylinder.size == 0:
+        # no mesh vertices -> skip pillar entirely
+        return False, 0, None
+
+    # 2) Surrounding coverage test (y,z only)
+    res = local_shape_analysis.is_p2_surrounded_by_p1_binned(
+        p1=verts[:, 1:],
+        p2=verts_in_generalized_cylinder[:, 1:],
+        band_width=params.band_width,
+        bins=params.bins,
+        pad=params.pad,
+        min_per_bin=params.min_per_bin,
+    )
+    if not res.get("surrounded", True):
+        # this pillar is too close to the boundary -> skip pillar entirely
+        return False, 0, verts_in_generalized_cylinder
+
+    # 3) Label this pillar
+    mask = local_shape_analysis.points_within_epsilon(
+        p1=verts_in_generalized_cylinder,
+        p2=pillar,
+        epsilon=params.epsilon,
+    )
+    has_close_vertex = bool(mask.any())
+    is_pillar_close = 1 if has_close_vertex else 0
+
+    return True, is_pillar_close, verts_in_generalized_cylinder
 
 
 def compute_pillar_proximity_ratio(
@@ -81,48 +146,23 @@ def compute_pillar_proximity_ratio(
         # Compute pillar barycenter
         pillar_barycenter = np.mean(pillar, axis=0)  # shape (3,)
 
-        # 1) Generalized cylinder around pillar
-        verts_in_generalized_cylinder_idx = local_shape_analysis.find_nearest_submesh_in_generalized_cylinder(
-            verts,
-            faces,
-            pillar_barycenter,
-            params.roi_length,
-            params.roi_height,
+        # Assess pillar proximity to the nucleus surface
+        keep_pillar, is_pillar_close, verts_in_generalized_cylinder = assess_pillar_nucleus_contact(
+            verts=verts,
+            faces=faces,
+            pillar=pillar,
+            p=pillar_barycenter,
+            params=params,
         )
-        verts_in_generalized_cylinder = verts[verts_in_generalized_cylinder_idx]
-        if verts_in_generalized_cylinder.size == 0:
-            # no mesh vertices -> skip pillar entirely
+        if not keep_pillar:
             continue
 
-        # 2) Surrounding coverage test (y,z only)
-        res = local_shape_analysis.is_p2_surrounded_by_p1_binned(
-            p1=verts[:, 1:],
-            p2=verts_in_generalized_cylinder[:, 1:],
-            band_width=params.band_width,
-            bins=params.bins,
-            pad=params.pad,
-            min_per_bin=params.min_per_bin,
-        )
-        if not res.get("surrounded", True):
-            # this pillar is too close to the boundary -> skip pillar entirely
-            continue
-
-        # 3) Label this pillar
+        # Keep track of relevant data
+        labels_list.append(is_pillar_close)
+        selected_verts_near_pillars.append(verts_in_generalized_cylinder)
+        selected_verts_in_generalized_cylinders.append(verts_in_generalized_cylinder)
         selected_pillars.append(pillar)
         selected_pillars_barycenters.append(pillar_barycenter)
-        selected_verts_in_generalized_cylinders.append(verts_in_generalized_cylinder)
-
-        mask = local_shape_analysis.points_within_epsilon(
-            p1=verts_in_generalized_cylinder,
-            p2=pillar,
-            epsilon=params.epsilon,
-        )
-        has_close_vertex = bool(mask.any())
-        labels_list.append(1 if has_close_vertex else 0)
-
-        # Keep only vertices within epsilon (if you want just near ones)
-        if has_close_vertex:
-            selected_verts_near_pillars.append(verts_in_generalized_cylinder[mask])
 
     # Fraction of pillars close to the nucleus surface
     labels = np.asarray(labels_list, dtype=int)
