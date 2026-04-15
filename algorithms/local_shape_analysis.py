@@ -667,6 +667,12 @@ if __name__ == "__main__":
         # 2) PROJECT BARYCENTER ONTO NUCLEUS AND ALPHA WRAP - FOR DEPTH COMPUTATION
         if is_pillar_barycenter_under_nucleus:
 
+            pillars_barycenters = (
+                pillar_barycenter
+                if pillars_barycenters is None
+                else np.vstack((pillars_barycenters, pillar_barycenter))
+            )
+
             # Project barycenter on nuclear surface
             intersections_nucleus = linear_algebra.mesh_xline_intersection(verts, faces, pillar_barycenter)
 
