@@ -113,23 +113,22 @@ def make_cli() -> argparse.ArgumentParser:
 
 def points_within_epsilon(p1: NDArray[float], p2: NDArray[float], epsilon: float) -> NDArray[bool]:
     """
-    Return a boolean mask indicating which points in A lie within distance epsilon of any point in B.
+    For each point in p1, check whether there exists at least one point in p2 within Euclidean distance epsilon.
 
     Parameters
     ----------
     p1: NDArray[float]
-        Array of 3D points
+        Query points.
     p2: NDArray[float]
-        Array of 3D points
+        Reference points used to build the KD-tree.
     epsilon : float
-        Distance threshold. A point in p1 is considered "in" p2 if its Euclidean distance
-        to any point in p2 is <= epsilon.
+        Radius within which to search for neighbors.
 
     Returns
     -------
     NDArray[bool]
-        Boolean mask where True means the corresponding point in p1 has at least
-        one neighbor in p2 within distance epsilon.
+        Boolean mask where True means the corresponding point in p1 has at least one neighbor in p2 within distance
+        epsilon.
     """
 
     assert p1.ndim == 2 and p1.shape[1] == 3
@@ -645,8 +644,7 @@ if __name__ == "__main__":
         # Compute pillar barycenter
         pillar_barycenter = np.mean(pillar, axis=0)
 
-        # We extract a square region of interest around the barycenter of the pillar that will be used for the
-        # projection
+        # 1) BARYCENTER CLASSIFICATION + PROJECTION
         nb_proj, is_pillar_barycenter_under_nucleus = projected_local_neighborhood(
             verts,
             curvs,
@@ -661,18 +659,11 @@ if __name__ == "__main__":
             generate_plot=VERBOSE_PLOTTING,
             cmap_full_data_range=cmap_full_data_range,
         )
-        if nb_proj is not None:
 
-            # This neighborhood will be stored in a list for averaging
+        if nb_proj is not None:
             nb_projs.append(nb_proj)
 
-            # Store also these for debugging
-            pillars_barycenters = (
-                np.vstack((pillars_barycenters, pillar_barycenter))
-                if pillars_barycenters is not None
-                else pillar_barycenter
-            )
-
+        # 2) PROJECT BARYCENTER ONTO NUCLEUS AND ALPHA WRAP - FOR DEPTH COMPUTATION
         if is_pillar_barycenter_under_nucleus:
 
             # Project barycenter on nuclear surface
