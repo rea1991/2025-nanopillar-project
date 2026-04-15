@@ -294,13 +294,14 @@ def project_neighborhood(verts_in_roi, cols_in, roi_length, roi_height, npix_x=1
     img[~nonzero] = fv
 
     # For inpainting we need a 3-channel (BGR/RGB) image.
-    # If scalar or fewer than 3 channels, pad to 3 channels.
+    # If fewer than 3 channels, pad to 3 channels by repetition (1 channel) or averaging (two channels)
     if n_channels == 1:
-        img_3 = np.repeat(img, 3, axis=2)  # replicate scalar to 3 channels
-    elif n_channels > 3:
-        img_3 = img[:, :, :3]
+        img_3 = np.repeat(img, 3, axis=2)
+    elif n_channels == 2:
+        # Pad the 3rd channel with the mean of the first two
+        img_3 = np.concatenate([img, img.mean(axis=2, keepdims=True)], axis=2)
     else:
-        raise ValueError(f"This number of channels is not handled yet, got {n_channels}")
+        raise ValueError(f"Unexpected number of channels: {n_channels}")
 
     # mask where we had fill_value (assumes fv is the "invalid" code)
     mask = np.all(img_3 == fv[0], axis=2).astype("uint8")
