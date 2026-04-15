@@ -486,6 +486,8 @@ def projected_local_neighborhood(
     apply_proximity_criterion=False,
     generate_plot: bool = False,
     cmap_full_data_range: bool = True,
+    plo: float = 10.0,
+    phi: float = 90.0,
 ) -> Tuple[Optional[NDArray[float]], bool]:
 
     params = qpnp.ProcessingParams()
@@ -667,6 +669,8 @@ if __name__ == "__main__":
             apply_proximity_criterion=True,
             generate_plot=VERBOSE_PLOTTING,
             cmap_full_data_range=cmap_full_data_range,
+            plo=plo,
+            phi=phi,
         )
 
         if nb_proj is not None:
@@ -797,6 +801,8 @@ if __name__ == "__main__":
             npix_y,
             apply_proximity_criterion=False,
             generate_plot=VERBOSE_PLOTTING,
+            plo=plo,
+            phi=phi,
         )
         if outer_proj is not None:
             outer_projs.append(outer_proj)
