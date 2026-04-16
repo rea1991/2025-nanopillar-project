@@ -5,14 +5,10 @@ import sys
 from dataclasses import dataclass
 from typing import Optional, Sequence, Tuple
 
+import geometry_processing
 import numpy as np
 import pymeshlab
 from numpy.typing import NDArray
-
-THIS_DIR = os.path.dirname(__file__)
-ALGORITHMS_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", "algorithms"))
-sys.path.append(ALGORITHMS_DIR)
-import local_shape_analysis
 
 
 @dataclass
@@ -24,6 +20,55 @@ class ProcessingParams:
     pad: float = 0.0  # surrounding coverage test: extra margin added along the varying axis
     min_per_bin: int = 500  # surrounding coverage test: minimum number of points required in each bin
     epsilon: float = 0.5  # point-cloud proximity test: max distance for a point in p1 to be considered close to p2
+
+
+def is_p2_surrounded_by_p1_binned(p1, p2, band_width=5.0, pad=0.0, bins=8, min_per_bin=1):
+    """
+    bins: number of segments to split each side into
+    min_per_bin: minimum number of points required per bin to consider that bin covered
+    """
+    xmin, ymin = p2.min(axis=0)
+    xmax, ymax = p2.max(axis=0)
+    results = {}
+
+    # Helper to check bins along an interval
+    def check_bins(interval_start, interval_end, axis_fixed, fixed_val):
+        edges = np.linspace(interval_start, interval_end, bins + 1)
+        bin_covered = np.zeros(bins, dtype=bool)
+        for i in range(bins):
+            v0, v1 = edges[i], edges[i + 1]
+            if axis_fixed == 0:
+                # fixed x position (left or right), variable y in [v0-pad, v1+pad]
+                mask = (
+                    (p1[:, 0] >= fixed_val[0])
+                    & (p1[:, 0] <= fixed_val[1])
+                    & (p1[:, 1] >= v0 - pad)
+                    & (p1[:, 1] <= v1 + pad)
+                )
+            else:
+                # fixed y position (top or bottom), variable x in [v0-pad, v1+pad]
+                mask = (
+                    (p1[:, 1] >= fixed_val[0])
+                    & (p1[:, 1] <= fixed_val[1])
+                    & (p1[:, 0] >= v0 - pad)
+                    & (p1[:, 0] <= v1 + pad)
+                )
+            # but we also require closeness to the side within band_width:
+            if axis_fixed == 0:
+                # fixed x band; fixed_val gives [x_min_band, x_max_band]
+                pass  # mask already included band in x
+            # mark covered if enough points
+            bin_covered[i] = mask.sum() >= min_per_bin
+        return bin_covered.all()
+
+    # left: x in [xmin - band_width, xmin), y in [ymin, ymax]
+    results["left"] = check_bins(ymin, ymax, axis_fixed=0, fixed_val=(xmin - band_width, xmin))
+    results["right"] = check_bins(ymin, ymax, axis_fixed=0, fixed_val=(xmax, xmax + band_width))
+    results["bottom"] = check_bins(xmin, xmax, axis_fixed=1, fixed_val=(ymin - band_width, ymin))
+    results["top"] = check_bins(xmin, xmax, axis_fixed=1, fixed_val=(ymax, ymax + band_width))
+
+    results["surrounded"] = all(results[s] for s in ("left", "right", "top", "bottom"))
+    return results
 
 
 def assess_pillar_nucleus_contact(
@@ -54,7 +99,7 @@ def assess_pillar_nucleus_contact(
     """
 
     # 1) Generalized cylinder around given point p (e.g., pillar barycenter)
-    idx = local_shape_analysis.find_nearest_submesh_in_generalized_cylinder(
+    idx = geometry_processing.find_nearest_submesh_in_generalized_cylinder(
         verts,
         faces,
         p,
@@ -67,7 +112,7 @@ def assess_pillar_nucleus_contact(
         return False, 0, None
 
     # 2) Surrounding coverage test (y,z only)
-    res = local_shape_analysis.is_p2_surrounded_by_p1_binned(
+    res = is_p2_surrounded_by_p1_binned(
         p1=verts[:, 1:],
         p2=verts_in_generalized_cylinder[:, 1:],
         band_width=params.band_width,
@@ -81,7 +126,7 @@ def assess_pillar_nucleus_contact(
 
     # 3) Label this pillar
     if apply_proximity_criterion:
-        mask = local_shape_analysis.points_within_epsilon(
+        mask = geometry_processing.points_within_epsilon(
             p1=verts_in_generalized_cylinder,
             p2=pillar,
             epsilon=params.epsilon,
