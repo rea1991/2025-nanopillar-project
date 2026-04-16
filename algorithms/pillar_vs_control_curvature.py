@@ -357,11 +357,7 @@ if __name__ == "__main__":
     nb_projs = []
 
     # Loop over pillars
-    pillars = None
-    pillars_barycenters = None
-    verts_near_pillars = None
-    pillars_projected_on_nucleus = None
-    pillars_projected_on_alpha_wrap = None
+    relevant_pillar_barycenters = []
     for key in pillars_coords.files:
 
         # Current pillar
@@ -388,48 +384,19 @@ if __name__ == "__main__":
             phi=phi,
         )
 
+        # Store to compute average projection
         if nb_proj is not None:
             nb_projs.append(nb_proj)
 
-        # 2) PROJECT BARYCENTER ONTO NUCLEUS AND ALPHA WRAP - FOR DEPTH COMPUTATION
+        # Store to measure the depth of pillar-induced invagination
+        # #TODO: should we join this if statement with the previous one?
         if is_pillar_barycenter_under_nucleus:
+            relevant_pillar_barycenters.append(pillar_barycenter)
 
-            pillars_barycenters = (
-                pillar_barycenter
-                if pillars_barycenters is None
-                else np.vstack((pillars_barycenters, pillar_barycenter))
-            )
+    relevant_pillar_barycenters = np.stack(relevant_pillar_barycenters, axis=0)
+    np.savetxt(os.path.join(args.out_dir, "relevant_pillar_barycenters.xyz"), relevant_pillar_barycenters)
 
-            # Project barycenter on nuclear surface
-            intersections_nucleus = linear_algebra.mesh_xline_intersection(verts, faces, pillar_barycenter)
-
-            # Project barycenter on alpha wrap
-            intersections_alpha_wrap = linear_algebra.mesh_xline_intersection(
-                verts_alpha_wrap, faces_alpha_wrap, pillar_barycenter
-            )
-            # Keep only intersection points closest to pillars
-            intersections_nucleus = intersections_nucleus[np.argmin(intersections_nucleus[:, 0])]
-            intersections_alpha_wrap = intersections_alpha_wrap[np.argmin(intersections_alpha_wrap[:, 0])]
-
-            # Store these intersection points
-            pillars_projected_on_nucleus = (
-                np.vstack((pillars_projected_on_nucleus, intersections_nucleus))
-                if pillars_projected_on_nucleus is not None
-                else intersections_nucleus
-            )
-            pillars_projected_on_alpha_wrap = (
-                np.vstack((pillars_projected_on_alpha_wrap, intersections_alpha_wrap))
-                if pillars_projected_on_alpha_wrap is not None
-                else intersections_alpha_wrap
-            )
-
-        pillars = pillar if pillars is None else np.vstack((pillars, pillar))
-
-    # np.savetxt(os.path.join(args.out_dir, "pillars.xyz"), pillars)
-    # np.savetxt(os.path.join(args.out_dir, "pillars_barycenters.xyz"), pillars_barycenters)
-    # np.savetxt(os.path.join(args.out_dir, "pillars_projected_on_nucleus.xyz"), pillars_projected_on_nucleus)
-    # np.savetxt(os.path.join(args.out_dir, "pillars_projected_on_alpha_wrap.xyz"), pillars_projected_on_alpha_wrap)
-
+    # Compute average projection
     if len(nb_projs) > 0:
         mean_of_nb_projs = np.zeros(nb_projs[0].shape)
         for i in range(len(nb_projs)):
@@ -452,9 +419,34 @@ if __name__ == "__main__":
         else:
             plt.show()
 
-    dists = np.linalg.norm(pillars_projected_on_nucleus - pillars_projected_on_alpha_wrap, axis=1)
+    # Measure the depth of pillar-induced invagination
+    projections_on_nucleus = []
+    projections_on_alpha_wraps = []
+    for pillar_barycenter in relevant_pillar_barycenters:
+
+        # Project barycenter on nuclear surface
+        intersections_nucleus = linear_algebra.mesh_xline_intersection(verts, faces, pillar_barycenter)
+
+        # Project barycenter on alpha wrap
+        intersections_alpha_wrap = linear_algebra.mesh_xline_intersection(
+            verts_alpha_wrap, faces_alpha_wrap, pillar_barycenter
+        )
+
+        # Keep only intersection points closest to pillars
+        intersections_nucleus = intersections_nucleus[np.argmin(intersections_nucleus[:, 0])]
+        intersections_alpha_wrap = intersections_alpha_wrap[np.argmin(intersections_alpha_wrap[:, 0])]
+
+        # Store these intersection points
+        projections_on_nucleus.append(intersections_nucleus)
+        projections_on_alpha_wraps.append(intersections_alpha_wrap)
+
+    projections_on_nucleus = np.stack(projections_on_nucleus, axis=0)
+    projections_on_alpha_wraps = np.stack(projections_on_alpha_wraps, axis=0)
+    np.savetxt(os.path.join(args.out_dir, "projections_on_nucleus.xyz"), projections_on_nucleus)
+    np.savetxt(os.path.join(args.out_dir, "projections_on_alpha_wraps.xyz"), projections_on_alpha_wraps)
+    dists = np.linalg.norm(projections_on_nucleus - projections_on_alpha_wraps, axis=1)
     avg_dist = dists.mean()
-    print(f"The average distance for this nucleus is: {avg_dist.item()}")
+    print(f"Average nucleus–alpha-wrap distance at pillar barycenters: {avg_dist.item():.4f}")
 
     ### PSEUDO-RANDOM PROJECTIONS
     from farthest_point_refinement import sample_k_shrunk
@@ -462,19 +454,21 @@ if __name__ == "__main__":
     # Generate new points inside the bounding box shrunk by eps:
     k = 24
     eps = 1
-    new_pts = sample_k_shrunk(pillars_barycenters[:, 1:], k=k, eps=eps, avoid_prev=True)
-    new_pts = np.column_stack((np.full((new_pts.shape[0], 1), pillars_barycenters[:, 0].mean()), new_pts))
+    new_pts = sample_k_shrunk(relevant_pillar_barycenters[:, 1:], k=k, eps=eps, avoid_prev=True)
+    new_pts = np.column_stack((np.full((new_pts.shape[0], 1), relevant_pillar_barycenters[:, 0].mean()), new_pts))
 
     # Plot sampling
     if VERBOSE_PLOTTING:
         fig, ax = plt.subplots(figsize=(6, 6))
-        ax.scatter(pillars_barycenters[:, 2], pillars_barycenters[:, 1], c="C0", label="original points")
+        ax.scatter(
+            relevant_pillar_barycenters[:, 2], relevant_pillar_barycenters[:, 1], c="C0", label="original points"
+        )
         ax.scatter(new_pts[:, 2], new_pts[:, 1], c="C3", s=80, marker="X", label="sampled points")
         for i, p in enumerate(new_pts):
             ax.annotate(str(i + 1), (p[0], p[1]), color="C3", fontsize=9, xytext=(4, 4), textcoords="offset points")
 
-        xmin, ymin = pillars_barycenters[:, [2, 1]].min(axis=0)
-        xmax, ymax = pillars_barycenters[:, [2, 1]].max(axis=0)
+        xmin, ymin = relevant_pillar_barycenters[:, [2, 1]].min(axis=0)
+        xmax, ymax = relevant_pillar_barycenters[:, [2, 1]].max(axis=0)
         xmin_s, ymin_s = xmin + eps, ymin + eps
         xmax_s, ymax_s = xmax - eps, ymax - eps
 
@@ -544,4 +538,43 @@ if __name__ == "__main__":
     else:
         plt.show()
 
-    print(f"Output saved to {args.out_dir}")
+    # NUCLEUS-ALPHA WRAP DIFFERENCE IN DEPTH FOR PSEUDORANDOM POINTS
+    inter_nucleus_projections_on_nucleus = []
+    inter_nucleus_projections_on_alpha_wraps = []
+    for new_pt in new_pts:
+        # Project barycenter on nuclear surface
+        intersections_nucleus = linear_algebra.mesh_xline_intersection(verts, faces, new_pt)
+
+        # Project barycenter on alpha wrap
+        intersections_alpha_wrap = linear_algebra.mesh_xline_intersection(verts_alpha_wrap, faces_alpha_wrap, new_pt)
+
+        # Keep only intersection points closest to bottom
+        intersections_nucleus = intersections_nucleus[np.argmin(intersections_nucleus[:, 0])]
+        intersections_alpha_wrap = intersections_alpha_wrap[np.argmin(intersections_alpha_wrap[:, 0])]
+
+        # Store these intersection points
+        inter_nucleus_projections_on_nucleus.append(intersections_nucleus)
+        inter_nucleus_projections_on_alpha_wraps.append(intersections_alpha_wrap)
+
+    if len(inter_nucleus_projections_on_nucleus) == 0:
+        print("No valid intersections found for pseudorandom points.")
+    else:
+        inter_nucleus_projections_on_nucleus = np.stack(inter_nucleus_projections_on_nucleus, axis=0)
+        inter_nucleus_projections_on_alpha_wraps = np.stack(inter_nucleus_projections_on_alpha_wraps, axis=0)
+        np.savetxt(
+            os.path.join(args.out_dir, "inter_nucleus_projections_on_nucleus.xyz"), inter_nucleus_projections_on_nucleus
+        )
+        np.savetxt(
+            os.path.join(args.out_dir, "inter_nucleus_projections_on_alpha_wraps.xyz"),
+            inter_nucleus_projections_on_alpha_wraps,
+        )
+
+        dists = np.linalg.norm(inter_nucleus_projections_on_nucleus - inter_nucleus_projections_on_alpha_wraps, axis=1)
+        avg_dist = dists.mean()
+
+        print(
+            "Average nucleus–alpha-wrap distance for points between pillars "
+            f"(inter-pillar control points): {avg_dist.item():.4f}"
+        )
+
+    print(f"\nOutput saved to {args.out_dir}")
