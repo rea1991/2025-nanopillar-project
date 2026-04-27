@@ -97,6 +97,11 @@ def make_cli() -> argparse.ArgumentParser:
         help="Output directory where results will be stored.\n"
         "If the specified folder does not already exist, it will be created.",
     )
+    cli.add_argument(
+        "--debug",
+        action="store_true",
+        help="If set, generate and save global and intermediate plots.",
+    )
 
     return cli
 
@@ -202,7 +207,8 @@ def projected_local_neighborhood(
     npix_x: int,
     npix_y: int,
     apply_proximity_criterion=False,
-    generate_plot: bool = False,
+    debug: bool = False,
+    out_path: Optional[pathlib.Path] = None,
     cmap_full_data_range: bool = True,
     plo: float = 10.0,
     phi: float = 90.0,
@@ -246,7 +252,7 @@ def projected_local_neighborhood(
     proj = np.flipud(proj)
     is_p_under_mesh = True
 
-    if generate_plot:
+    if debug and out_path is not None:
         fig, axes = plt.subplots(1, 2, figsize=(8, 6))
         ax0, ax1 = axes
 
@@ -279,17 +285,9 @@ def projected_local_neighborhood(
         ax1.set_title("Projection")
         ax1.axis("off")
         plt.tight_layout()
-        plt.show()
+        plt.savefig(out_path, dpi=300)
+        plt.close(fig)
 
-        # # Plot: around pillars
-        # fig, ax = plt.subplots(1, 1, figsize=(5, 5))
-        # ax.imshow(rgba_proj, interpolation="nearest")
-        # cbar = plt.colorbar(mappable, ax=ax)
-        # cbar.set_label(cbar_text)
-        # ax.set_title("Projection")
-        # ax.axis("off")
-        # plt.tight_layout()
-        # plt.show()
     return proj, is_p_under_mesh
 
 
@@ -305,9 +303,8 @@ def process_one(
     plo: float = 10.0,
     phi: float = 90.0,
     cmap_full_data_range: bool = True,
-    verbose_plotting: bool = False,
-    save_plots: bool = True,
     target_curvature: str = "mean_curvature",
+    debug: bool = False,
 ) -> None:
 
     # Load mesh geometry
@@ -364,7 +361,8 @@ def process_one(
             npix_x,
             npix_y,
             apply_proximity_criterion=True,
-            generate_plot=verbose_plotting,
+            debug=debug,
+            out_path=out_dir / f"debug/proj_around_pillar_{key}.png",
             cmap_full_data_range=cmap_full_data_range,
             plo=plo,
             phi=phi,
@@ -380,7 +378,8 @@ def process_one(
             relevant_pillar_barycenters.append(pillar_barycenter)
 
     relevant_pillar_barycenters = np.stack(relevant_pillar_barycenters, axis=0)
-    np.savetxt(os.path.join(out_dir, "relevant_pillar_barycenters.xyz"), relevant_pillar_barycenters)
+    if debug:
+        np.savetxt(os.path.join(out_dir, "debug/relevant_pillar_barycenters.xyz"), relevant_pillar_barycenters)
 
     # Compute average projection
     if len(nb_projs) > 0:
@@ -390,20 +389,18 @@ def process_one(
         np.save(os.path.join(out_dir, "mean_of_projs_near_pillars.npy"), mean_of_nb_projs)
 
         # Plot: avg. projection around pillars
-        fig, ax = plt.subplots(1, 1, figsize=(5, 5))
-        rgba_mean_of_nb_projs, mappable, cbar_text = plot_meshlab_projection(
-            mean_of_nb_projs, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
-        )
-        ax.imshow(rgba_mean_of_nb_projs, interpolation="nearest")
-        cbar = plt.colorbar(mappable, ax=ax)
-        cbar.set_label(cbar_text)
-        ax.set_title("Mean projection around pillars")
-        ax.axis("off")  # hide pixel axes; remove if you want them visible
-        if save_plots:
-            fig.savefig(os.path.join(out_dir, "mean_of_projs_near_pillars.png"), dpi=300)
+        if debug:
+            fig, ax = plt.subplots(1, 1, figsize=(5, 5))
+            rgba_mean_of_nb_projs, mappable, cbar_text = plot_meshlab_projection(
+                mean_of_nb_projs, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
+            )
+            ax.imshow(rgba_mean_of_nb_projs, interpolation="nearest")
+            cbar = plt.colorbar(mappable, ax=ax)
+            cbar.set_label(cbar_text)
+            ax.set_title("Mean projection around pillars")
+            ax.axis("off")  # hide pixel axes; remove if you want them visible
+            fig.savefig(os.path.join(out_dir, "debug/mean_of_projs_near_pillars.png"), dpi=300)
             plt.close(fig)
-        else:
-            plt.show()
 
     # Measure the depth of pillar-induced invagination
     projections_on_nucleus = []
@@ -428,8 +425,9 @@ def process_one(
 
     projections_on_nucleus = np.stack(projections_on_nucleus, axis=0)
     projections_on_alpha_wraps = np.stack(projections_on_alpha_wraps, axis=0)
-    np.savetxt(os.path.join(out_dir, "projections_on_nucleus.xyz"), projections_on_nucleus)
-    np.savetxt(os.path.join(out_dir, "projections_on_alpha_wraps.xyz"), projections_on_alpha_wraps)
+    if debug:
+        np.savetxt(os.path.join(out_dir, "debug/projections_on_nucleus.xyz"), projections_on_nucleus)
+        np.savetxt(os.path.join(out_dir, "debug/projections_on_alpha_wraps.xyz"), projections_on_alpha_wraps)
     dists = np.linalg.norm(projections_on_nucleus - projections_on_alpha_wraps, axis=1)
     avg_dist = dists.mean()
     print(f"Average nucleus–alpha-wrap distance at pillar barycenters: {avg_dist.item():.4f}")
@@ -444,7 +442,7 @@ def process_one(
     new_pts = np.column_stack((np.full((new_pts.shape[0], 1), relevant_pillar_barycenters[:, 0].mean()), new_pts))
 
     # Plot sampling
-    if verbose_plotting:
+    if debug and out_dir is not None:
         fig, ax = plt.subplots(figsize=(6, 6))
         ax.scatter(
             relevant_pillar_barycenters[:, 2], relevant_pillar_barycenters[:, 1], c="C0", label="original points"
@@ -474,16 +472,12 @@ def process_one(
         fig.subplots_adjust(right=0.75)
         ax.legend(loc="center left", bbox_to_anchor=(1, 0.5), frameon=True)
 
-        # Plot in top-left corner
-        if save_plots:
-            fig.savefig(os.path.join(out_dir, "sampling.png"), dpi=300)
-            plt.close(fig)
-        else:
-            plt.show()
+        fig.savefig(os.path.join(out_dir, "debug/sampling.png"), dpi=300)
+        plt.close(fig)
 
     # List of square regions away from pillars:
     outer_projs = []
-    for new_pt in new_pts:
+    for n_new_pt, new_pt in enumerate(new_pts):
         outer_proj, is_pillar_barycenter_under_nucleus = projected_local_neighborhood(
             verts,
             curvs,
@@ -495,7 +489,8 @@ def process_one(
             npix_x,
             npix_y,
             apply_proximity_criterion=False,
-            generate_plot=verbose_plotting,
+            debug=debug,
+            out_path=out_dir / f"debug/proj_new_square_region_{n_new_pt}.png",
             plo=plo,
             phi=phi,
         )
@@ -509,20 +504,18 @@ def process_one(
     np.save(os.path.join(out_dir, "mean_of_projs_away_pillars.npy"), mean_of_outer_projs)
 
     # Plot: avg. projection away from pillars
-    fig, ax = plt.subplots(1, 1, figsize=(5, 5))
-    rgba_mean_of_outer_projs, mappable, cbar_text = plot_meshlab_projection(
-        mean_of_outer_projs, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
-    )
-    ax.imshow(rgba_mean_of_outer_projs, interpolation="nearest")
-    cbar = plt.colorbar(mappable, ax=ax)
-    cbar.set_label(cbar_text)
-    ax.set_title("Mean projection between pillars")
-    ax.axis("off")  # hide pixel axes; remove if you want them visible
-    if save_plots:
-        fig.savefig(os.path.join(out_dir, "mean_of_projs_away_pillars.png"), dpi=300)
+    if debug:
+        fig, ax = plt.subplots(1, 1, figsize=(5, 5))
+        rgba_mean_of_outer_projs, mappable, cbar_text = plot_meshlab_projection(
+            mean_of_outer_projs, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
+        )
+        ax.imshow(rgba_mean_of_outer_projs, interpolation="nearest")
+        cbar = plt.colorbar(mappable, ax=ax)
+        cbar.set_label(cbar_text)
+        ax.set_title("Mean projection between pillars")
+        ax.axis("off")  # hide pixel axes; remove if you want them visible
+        fig.savefig(os.path.join(out_dir, "debug/mean_of_projs_away_pillars.png"), dpi=300)
         plt.close(fig)
-    else:
-        plt.show()
 
     # NUCLEUS-ALPHA WRAP DIFFERENCE IN DEPTH FOR PSEUDORANDOM POINTS
     inter_nucleus_projections_on_nucleus = []
@@ -547,13 +540,15 @@ def process_one(
     else:
         inter_nucleus_projections_on_nucleus = np.stack(inter_nucleus_projections_on_nucleus, axis=0)
         inter_nucleus_projections_on_alpha_wraps = np.stack(inter_nucleus_projections_on_alpha_wraps, axis=0)
-        np.savetxt(
-            os.path.join(out_dir, "inter_nucleus_projections_on_nucleus.xyz"), inter_nucleus_projections_on_nucleus
-        )
-        np.savetxt(
-            os.path.join(out_dir, "inter_nucleus_projections_on_alpha_wraps.xyz"),
-            inter_nucleus_projections_on_alpha_wraps,
-        )
+        if debug:
+            np.savetxt(
+                os.path.join(out_dir, "debug/inter_nucleus_projections_on_nucleus.xyz"),
+                inter_nucleus_projections_on_nucleus,
+            )
+            np.savetxt(
+                os.path.join(out_dir, "debug/inter_nucleus_projections_on_alpha_wraps.xyz"),
+                inter_nucleus_projections_on_alpha_wraps,
+            )
 
         dists = np.linalg.norm(inter_nucleus_projections_on_nucleus - inter_nucleus_projections_on_alpha_wraps, axis=1)
         avg_dist = dists.mean()
@@ -583,7 +578,10 @@ if __name__ == "__main__":
         # Define a per-nucleus output directory
         nuc_name = pathlib.Path(mesh_path).parent.name  # e.g. "nuc1"
         out_dir = args.out_dir / pillar_coords_path.stem.split("_nuc")[0] / nuc_name
-        out_dir.mkdir(parents=True, exist_ok=True)
+        if args.debug:
+            (out_dir / "debug").mkdir(parents=True, exist_ok=True)
+        else:
+            out_dir.mkdir(parents=True, exist_ok=True)
 
         process_one(
             mesh_path=mesh_path,
@@ -591,4 +589,5 @@ if __name__ == "__main__":
             pillar_coords_path=pillar_coords_path,
             out_dir=out_dir,
             target_curvature=args.curv_type,
+            debug=args.debug,
         )
