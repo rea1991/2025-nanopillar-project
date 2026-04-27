@@ -346,6 +346,51 @@ def make_cli() -> argparse.ArgumentParser:
     return cli
 
 
+def define_nucleus_name(mesh_path: pathlib.Path) -> str:
+    # mesh_path = .../260204_HeLa_HP1aGFP_REP2_6h_1000nm_3umpitch_Z_stack4/nuc2/surface.ply
+    nuc_dir = mesh_path.parent.name  # "nuc2"
+    experiment_dir = mesh_path.parent.parent.name  # "260204_HeLa_HP1aGFP_REP2_6h_1000nm_3umpitch_Z_stack4"
+    return f"{experiment_dir}_{nuc_dir}"
+
+
+def process_one(
+    mesh_path: pathlib.Path,
+    pillar_path: pathlib.Path,
+    out_root: pathlib.Path,
+    params: ProcessingParams,
+    threshold: float,
+    debug: bool = False,
+) -> Tuple[float, float]:
+
+    # Define a per-nucleus output directory
+    nuc_name = pathlib.Path(mesh_path).parent.name  # e.g. "nuc1"
+    out_dir = out_root / pillar_path.stem.split("_nuc")[0] / nuc_name
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if debug:
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+    proximity_ratio = compute_pillar_proximity_ratio(
+        mesh_path=mesh_path,
+        pillar_coords_path=pillar_path,
+        out_dir=out_dir,
+        params=params,
+        save_debug=debug,
+    )
+
+    if np.isnan(proximity_ratio):
+        cls = np.nan
+    else:
+        cls = 1 if proximity_ratio >= threshold else 0
+
+    complete_nucleus_name = define_nucleus_name(mesh_path)
+    print(
+        f"{complete_nucleus_name}: proximity_ratio = {proximity_ratio:.3f}, " f"class = {cls} (threshold = {threshold})"
+    )
+
+    return proximity_ratio, cls
+
+
 def main() -> None:
     params = ProcessingParams()
     parser = make_cli()
@@ -364,37 +409,23 @@ def main() -> None:
     proximity_ratios = []
     classifications = []
 
-    def define_nucleus_name(mesh_path: pathlib.Path) -> str:
-        # mesh_path = .../260204_HeLa_HP1aGFP_REP2_6h_1000nm_3umpitch_Z_stack4/nuc2/surface.ply
-        nuc_dir = mesh_path.parent.name  # "nuc2"
-        experiment_dir = mesh_path.parent.parent.name  # "260204_HeLa_HP1aGFP_REP2_6h_1000nm_3umpitch_Z_stack4"
-        return f"{experiment_dir}_{nuc_dir}"
-
     for mesh_path, pillar_path in zip(args.mesh, args.pillar_coords):
-
-        pair_out_dir = args.out_dir / define_nucleus_name(mesh_path)
-        if args.debug:
-            pair_out_dir.mkdir(parents=True, exist_ok=True)
-        proximity_ratio = compute_pillar_proximity_ratio(
+        proximity_ratio, cls = process_one(
             mesh_path=mesh_path,
-            pillar_coords_path=pillar_path,
-            out_dir=pair_out_dir,
+            pillar_path=pillar_path,
+            out_root=args.out_dir,
             params=params,
-            save_debug=args.debug,
+            threshold=args.threshold,
+            debug=args.debug,
         )
         proximity_ratios.append(proximity_ratio)
 
         # Classification based on threshold
         if np.isnan(proximity_ratio):
-            cls = np.nan
+            cls = np.nan  # When np.nan, something is off...
         else:
             cls = 1 if proximity_ratio >= args.threshold else 0
         classifications.append(cls)
-
-        print(
-            f"{define_nucleus_name(mesh_path)}: proximity_ratio = {proximity_ratio:.3f}, "
-            f"class = {cls} (threshold = {args.threshold})"
-        )
 
     fractions = np.array(proximity_ratios, dtype=float)
     classifications = np.array(classifications, dtype=float)  # keep as float so np.nan is allowed
