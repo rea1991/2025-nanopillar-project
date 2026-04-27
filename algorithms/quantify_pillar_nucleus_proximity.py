@@ -15,8 +15,8 @@ from numpy.typing import NDArray
 class ProcessingParams:
     roi_length: float = 1.5  # generalized cylinder: length of the rectangular base
     roi_height: float = 1.5  # generalized cylinder: height of the rectangular base
-    band_width: float = 5.0  # surrounding coverage test: thickness of the band outside the region on each side
-    bins: int = 5  # surrounding coverage test: number of bins per side
+    band_width: float = 10.0  # surrounding coverage test: thickness of the band outside the region on each side
+    bins: int = 10  # surrounding coverage test: number of bins per side
     pad: float = 0.0  # surrounding coverage test: extra margin added along the varying axis
     min_per_bin: int = 500  # surrounding coverage test: minimum number of points required in each bin
     epsilon: float = 0.5  # point-cloud proximity test: max distance for a point in p1 to be considered close to p2
@@ -145,6 +145,7 @@ def compute_pillar_proximity_ratio(
     pillar_coords_path: pathlib.Path,
     out_dir: Optional[pathlib.Path] = None,
     params: Optional[ProcessingParams] = None,
+    save_debug: bool = False,
 ) -> float:
     """
     Compute the pillar–mesh proximity ratio for a single (mesh, pillar_coords) pair.
@@ -157,7 +158,7 @@ def compute_pillar_proximity_ratio(
         submesh lies within distance epsilon of the pillar point cloud,
       - returns the ratio of 'proximal' pillars among all considered pillars.
 
-    If out_dir is provided, it also saves:
+    If save_debug is True and if out_dir is provided, it saves the following point clouds for debugging:
       - pillars.xyz
       - pillars_barycenters.xyz
       - verts_in_generalized_cylinders.xyz
@@ -189,12 +190,19 @@ def compute_pillar_proximity_ratio(
     selected_verts_near_pillars = []
     labels_list = []
 
+    all_barycenters = []
+    all_pillars = []
+    potential_pillars_barycenters = []
+    potential_verts_in_generalized_cylinders = []
+
     for key in pillar_coords.files:
         # Current pillar
         pillar = pillar_coords[key]  # shape (N_points_pillar, 3)
+        all_pillars.append(pillar)
 
         # Compute pillar barycenter
         pillar_barycenter = np.mean(pillar, axis=0)  # shape (3,)
+        all_barycenters.append(pillar_barycenter)
 
         # Assess pillar proximity to the nucleus surface
         keep_pillar, is_pillar_close, verts_in_generalized_cylinder_idx = assess_pillar_nucleus_contact(
@@ -204,6 +212,11 @@ def compute_pillar_proximity_ratio(
             p=pillar_barycenter,
             params=params,
         )
+
+        if verts_in_generalized_cylinder_idx is not None:
+            potential_pillars_barycenters.append(pillar_barycenter)
+            potential_verts_in_generalized_cylinders.append(verts[verts_in_generalized_cylinder_idx, :])
+
         if not keep_pillar:
             continue
         verts_in_generalized_cylinder = verts[verts_in_generalized_cylinder_idx, :]
@@ -219,7 +232,8 @@ def compute_pillar_proximity_ratio(
     labels = np.asarray(labels_list, dtype=int)
     pillar_proximity_ratio = labels.mean() if labels.size > 0 else np.nan
 
-    if params is not None:
+    # Retrieve and save point clouds for debugging purposes
+    if save_debug and out_dir is not None:
         pillars = np.vstack(selected_pillars) if selected_pillars else np.empty((0, 3))
         pillars_barycenters = (
             np.vstack(selected_pillars_barycenters) if selected_pillars_barycenters else np.empty((0, 3))
@@ -237,6 +251,21 @@ def compute_pillar_proximity_ratio(
         np.savetxt(out_dir / "selected_pillars_barycenters.xyz", pillars_barycenters)
         np.savetxt(out_dir / "selected_verts_in_generalized_cylinders.xyz", verts_in_generalized_cylinders)
         np.savetxt(out_dir / "selected_verts_near_pillars.xyz", verts_near_pillars)
+
+        potential_pillars_barycenters = (
+            np.vstack(potential_pillars_barycenters) if potential_pillars_barycenters else np.empty((0, 3))
+        )
+        potential_verts_in_generalized_cylinders = (
+            np.vstack(potential_verts_in_generalized_cylinders)
+            if potential_verts_in_generalized_cylinders
+            else np.empty((0, 3))
+        )
+        all_pillars_barycenters = np.vstack(all_barycenters)
+        all_pillars = np.vstack(all_pillars)
+        np.savetxt(out_dir / "potential_pillars_barycenters.xyz", potential_pillars_barycenters)
+        np.savetxt(out_dir / "potential_verts_in_generalized_cylinders.xyz", potential_verts_in_generalized_cylinders)
+        np.savetxt(out_dir / "all_pillars_barycenters.xyz", all_pillars_barycenters)
+        np.savetxt(out_dir / "all_pillars.xyz", all_pillars)
 
     return pillar_proximity_ratio
 
@@ -307,6 +336,13 @@ def make_cli() -> argparse.ArgumentParser:
             "A mesh is classified as 1 if its proximity ratio >= threshold."
         ),
     )
+
+    cli.add_argument(
+        "--debug",
+        action="store_true",
+        help="If set, save various point clouds for debugging.",
+    )
+
     return cli
 
 
@@ -337,13 +373,14 @@ def main() -> None:
     for mesh_path, pillar_path in zip(args.mesh, args.pillar_coords):
 
         pair_out_dir = args.out_dir / define_nucleus_name(mesh_path)
-        pair_out_dir.mkdir(parents=True, exist_ok=True)
-
+        if args.debug:
+            pair_out_dir.mkdir(parents=True, exist_ok=True)
         proximity_ratio = compute_pillar_proximity_ratio(
             mesh_path=mesh_path,
             pillar_coords_path=pillar_path,
             out_dir=pair_out_dir,
             params=params,
+            save_debug=args.debug,
         )
         proximity_ratios.append(proximity_ratio)
 
