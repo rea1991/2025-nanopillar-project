@@ -64,19 +64,22 @@ def make_cli() -> argparse.ArgumentParser:
         "--mesh",
         required=True,
         type=existing_mesh_file,
-        help="Input surface mesh (accepted formats: .ply, .obj, .stl).",
+        nargs="+",
+        help="One or more input surface meshes (accepted formats: .ply, .obj, .stl).",
     )
     cli.add_argument(
         "--curv-values",
         required=True,
         type=existing_curv_file,
-        help="Curvature matrix in .npy format.",
+        nargs="+",
+        help="One or more curvature matrices in .npy format (one per mesh).",
     )
     cli.add_argument(
         "--pillar-coords",
         required=True,
         type=existing_pillar_coords_file,
-        help="Pillar coordinates file in .npz format, e.g., *_pillar_physical_coords.npz.",
+        nargs="+",
+        help="One or more pillar coordinate files in .npz format (one per mesh).",
     )
     cli.add_argument(
         "--curv-type",
@@ -290,32 +293,26 @@ def projected_local_neighborhood(
     return proj, is_p_under_mesh
 
 
-if __name__ == "__main__":
-
-    print("")
-
-    # Region for projection
-    roi_length = 1.5
-    roi_height = 1.5
-    npix_x = 100
-    npix_y = 100
-
-    # Plotting
-    plo, phi = 10.0, 90.0
-    # plo, phi = .0001, 99.9999
-    cmap_full_data_range = True
-    VERBOSE_PLOTTING = False
-    SAVE_PLOTS = True
-
-    parser = make_cli()
-    args = parser.parse_args()
-
-    # Create the output folder if not existing
-    args.out_dir.mkdir(parents=True, exist_ok=True)
+def process_one(
+    mesh_path: pathlib.Path,
+    curv_path: pathlib.Path,
+    pillar_coords_path: pathlib.Path,
+    out_dir: pathlib.Path,
+    roi_length: float = 1.5,
+    roi_height: float = 1.5,
+    npix_x: int = 100,
+    npix_y: int = 100,
+    plo: float = 10.0,
+    phi: float = 90.0,
+    cmap_full_data_range: bool = True,
+    verbose_plotting: bool = False,
+    save_plots: bool = True,
+    target_curvature: str = "mean_curvature",
+) -> None:
 
     # Load mesh geometry
     mesh_set = pymeshlab.MeshSet()
-    mesh_set.load_new_mesh(str(args.mesh))
+    mesh_set.load_new_mesh(str(mesh_path))
     mesh = mesh_set.current_mesh()
     verts = np.array(mesh.vertex_matrix())
     faces = np.array(mesh.face_matrix())
@@ -327,19 +324,8 @@ if __name__ == "__main__":
     verts_alpha_wrap = np.array(alpha_wrap.current_mesh().vertex_matrix())
     faces_alpha_wrap = np.array(alpha_wrap.current_mesh().face_matrix())
 
-    # Regex components
-    parsed_metadata = parse_filenames.parse_filename_tokens(args.pillar_coords)
-    date = parsed_metadata["date"]
-    experiment = parsed_metadata["experiment"]
-    sample_code = parsed_metadata["sample_code"]
-    pillar_height = parsed_metadata["pillar_height"]
-    pitch = parsed_metadata["pitch"]
-    nuc = parsed_metadata["nucleus_number"]
-    image_number = parsed_metadata["image_number"]
-    target_curvature = args.curv_type
-
     # Load curvature matrix: shape (N_vertices, 6)
-    curv_matrix = np.load(args.curv_values)
+    curv_matrix = np.load(curv_path)
     idx_target_curvature = CURVATURE_IDX[target_curvature]
     curvs = curv_matrix[:, idx_target_curvature]
 
@@ -351,7 +337,7 @@ if __name__ == "__main__":
         )
 
     # Load pillar coordinates
-    pillars_coords = np.load(args.pillar_coords)
+    pillars_coords = np.load(pillar_coords_path)
 
     # List of projections
     nb_projs = []
@@ -378,7 +364,7 @@ if __name__ == "__main__":
             npix_x,
             npix_y,
             apply_proximity_criterion=True,
-            generate_plot=VERBOSE_PLOTTING,
+            generate_plot=verbose_plotting,
             cmap_full_data_range=cmap_full_data_range,
             plo=plo,
             phi=phi,
@@ -394,14 +380,14 @@ if __name__ == "__main__":
             relevant_pillar_barycenters.append(pillar_barycenter)
 
     relevant_pillar_barycenters = np.stack(relevant_pillar_barycenters, axis=0)
-    np.savetxt(os.path.join(args.out_dir, "relevant_pillar_barycenters.xyz"), relevant_pillar_barycenters)
+    np.savetxt(os.path.join(out_dir, "relevant_pillar_barycenters.xyz"), relevant_pillar_barycenters)
 
     # Compute average projection
     if len(nb_projs) > 0:
         mean_of_nb_projs = np.zeros(nb_projs[0].shape)
         for i in range(len(nb_projs)):
             mean_of_nb_projs += nb_projs[i] / len(nb_projs)
-        np.save(os.path.join(args.out_dir, "mean_of_projs_near_pillars.npy"), mean_of_nb_projs)
+        np.save(os.path.join(out_dir, "mean_of_projs_near_pillars.npy"), mean_of_nb_projs)
 
         # Plot: avg. projection around pillars
         fig, ax = plt.subplots(1, 1, figsize=(5, 5))
@@ -413,8 +399,8 @@ if __name__ == "__main__":
         cbar.set_label(cbar_text)
         ax.set_title("Mean projection around pillars")
         ax.axis("off")  # hide pixel axes; remove if you want them visible
-        if SAVE_PLOTS:
-            fig.savefig(os.path.join(args.out_dir, "mean_of_projs_near_pillars.png"), dpi=300)
+        if save_plots:
+            fig.savefig(os.path.join(out_dir, "mean_of_projs_near_pillars.png"), dpi=300)
             plt.close(fig)
         else:
             plt.show()
@@ -442,8 +428,8 @@ if __name__ == "__main__":
 
     projections_on_nucleus = np.stack(projections_on_nucleus, axis=0)
     projections_on_alpha_wraps = np.stack(projections_on_alpha_wraps, axis=0)
-    np.savetxt(os.path.join(args.out_dir, "projections_on_nucleus.xyz"), projections_on_nucleus)
-    np.savetxt(os.path.join(args.out_dir, "projections_on_alpha_wraps.xyz"), projections_on_alpha_wraps)
+    np.savetxt(os.path.join(out_dir, "projections_on_nucleus.xyz"), projections_on_nucleus)
+    np.savetxt(os.path.join(out_dir, "projections_on_alpha_wraps.xyz"), projections_on_alpha_wraps)
     dists = np.linalg.norm(projections_on_nucleus - projections_on_alpha_wraps, axis=1)
     avg_dist = dists.mean()
     print(f"Average nucleus–alpha-wrap distance at pillar barycenters: {avg_dist.item():.4f}")
@@ -458,7 +444,7 @@ if __name__ == "__main__":
     new_pts = np.column_stack((np.full((new_pts.shape[0], 1), relevant_pillar_barycenters[:, 0].mean()), new_pts))
 
     # Plot sampling
-    if VERBOSE_PLOTTING:
+    if verbose_plotting:
         fig, ax = plt.subplots(figsize=(6, 6))
         ax.scatter(
             relevant_pillar_barycenters[:, 2], relevant_pillar_barycenters[:, 1], c="C0", label="original points"
@@ -489,8 +475,8 @@ if __name__ == "__main__":
         ax.legend(loc="center left", bbox_to_anchor=(1, 0.5), frameon=True)
 
         # Plot in top-left corner
-        if SAVE_PLOTS:
-            fig.savefig(os.path.join(args.out_dir, "sampling.png"), dpi=300)
+        if save_plots:
+            fig.savefig(os.path.join(out_dir, "sampling.png"), dpi=300)
             plt.close(fig)
         else:
             plt.show()
@@ -509,7 +495,7 @@ if __name__ == "__main__":
             npix_x,
             npix_y,
             apply_proximity_criterion=False,
-            generate_plot=VERBOSE_PLOTTING,
+            generate_plot=verbose_plotting,
             plo=plo,
             phi=phi,
         )
@@ -520,7 +506,7 @@ if __name__ == "__main__":
     mean_of_outer_projs = np.zeros(outer_projs[0].shape)
     for i in range(len(outer_projs)):
         mean_of_outer_projs += outer_projs[i] / len(outer_projs)
-    np.save(os.path.join(args.out_dir, "mean_of_projs_away_pillars.npy"), mean_of_outer_projs)
+    np.save(os.path.join(out_dir, "mean_of_projs_away_pillars.npy"), mean_of_outer_projs)
 
     # Plot: avg. projection away from pillars
     fig, ax = plt.subplots(1, 1, figsize=(5, 5))
@@ -532,8 +518,8 @@ if __name__ == "__main__":
     cbar.set_label(cbar_text)
     ax.set_title("Mean projection between pillars")
     ax.axis("off")  # hide pixel axes; remove if you want them visible
-    if SAVE_PLOTS:
-        fig.savefig(os.path.join(args.out_dir, "mean_of_projs_away_pillars.png"), dpi=300)
+    if save_plots:
+        fig.savefig(os.path.join(out_dir, "mean_of_projs_away_pillars.png"), dpi=300)
         plt.close(fig)
     else:
         plt.show()
@@ -562,10 +548,10 @@ if __name__ == "__main__":
         inter_nucleus_projections_on_nucleus = np.stack(inter_nucleus_projections_on_nucleus, axis=0)
         inter_nucleus_projections_on_alpha_wraps = np.stack(inter_nucleus_projections_on_alpha_wraps, axis=0)
         np.savetxt(
-            os.path.join(args.out_dir, "inter_nucleus_projections_on_nucleus.xyz"), inter_nucleus_projections_on_nucleus
+            os.path.join(out_dir, "inter_nucleus_projections_on_nucleus.xyz"), inter_nucleus_projections_on_nucleus
         )
         np.savetxt(
-            os.path.join(args.out_dir, "inter_nucleus_projections_on_alpha_wraps.xyz"),
+            os.path.join(out_dir, "inter_nucleus_projections_on_alpha_wraps.xyz"),
             inter_nucleus_projections_on_alpha_wraps,
         )
 
@@ -577,4 +563,32 @@ if __name__ == "__main__":
             f"(inter-pillar control points): {avg_dist.item():.4f}"
         )
 
-    print(f"\nOutput saved to {args.out_dir}")
+    print(f"\nOutput saved to {out_dir}")
+
+
+if __name__ == "__main__":
+    print("")
+    parser = make_cli()
+    args = parser.parse_args()
+
+    # Basic consistency check
+    if not (len(args.mesh) == len(args.curv_values) == len(args.pillar_coords)):
+        parser.error(
+            f"--mesh ({len(args.mesh)}), --curv-values ({len(args.curv_values)}), "
+            f"and --pillar-coords ({len(args.pillar_coords)}) must have the same length."
+        )
+
+    for mesh_path, curv_path, pillar_coords_path in zip(args.mesh, args.curv_values, args.pillar_coords):
+
+        # Define a per-nucleus output directory
+        nuc_name = pathlib.Path(mesh_path).parent.name  # e.g. "nuc1"
+        out_dir = args.out_dir / pillar_coords_path.stem.split("_nuc")[0] / nuc_name
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        process_one(
+            mesh_path=mesh_path,
+            curv_path=curv_path,
+            pillar_coords_path=pillar_coords_path,
+            out_dir=out_dir,
+            target_curvature=args.curv_type,
+        )
