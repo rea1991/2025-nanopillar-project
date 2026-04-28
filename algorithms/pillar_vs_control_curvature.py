@@ -432,8 +432,8 @@ def process_one(
         np.savetxt(os.path.join(out_dir, "debug/projections_on_nucleus.xyz"), projections_on_nucleus)
         np.savetxt(os.path.join(out_dir, "debug/projections_on_alpha_wraps.xyz"), projections_on_alpha_wraps)
     dists = np.linalg.norm(projections_on_nucleus - projections_on_alpha_wraps, axis=1)
-    avg_dist = dists.mean()
-    print(f"Average nucleus–alpha-wrap distance at pillar barycenters: {avg_dist.item():.4f}")
+    avg_dist_1 = dists.mean().item()
+    print(f"Average nucleus–alpha-wrap distance at pillar barycenters: {avg_dist_1:.4f}")
 
     ### PSEUDO-RANDOM PROJECTIONS
     from point_sampling import sample_k_farthest_points_in_shrunk_aabb
@@ -555,14 +555,18 @@ def process_one(
             )
 
         dists = np.linalg.norm(inter_nucleus_projections_on_nucleus - inter_nucleus_projections_on_alpha_wraps, axis=1)
-        avg_dist = dists.mean()
+        avg_dist_2 = dists.mean().item()
 
         print(
             "Average nucleus–alpha-wrap distance for points between pillars "
-            f"(inter-pillar control points): {avg_dist.item():.4f}"
+            f"(inter-pillar control points): {avg_dist_2:.4f}"
         )
 
-    print(f"\nOutput saved to {out_dir}")
+    if avg_dist_1 > avg_dist_2:
+        print("Pillars produce invaginations")
+    else:
+        print("Pillars do NOT produce invaginations")
+    print(f"Output saved to {out_dir}\n")
 
 
 if __name__ == "__main__":
@@ -587,6 +591,7 @@ if __name__ == "__main__":
         else:
             out_dir.mkdir(parents=True, exist_ok=True)
 
+        print(f"Processing {mesh_path}...")
         process_one(
             mesh_path=mesh_path,
             curv_path=curv_path,
