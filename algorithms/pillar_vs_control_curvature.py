@@ -569,7 +569,7 @@ def process_one(
     print(f"Output saved to {out_dir}\n")
 
 
-if __name__ == "__main__":
+def main() -> None:
     print("")
     parser = make_cli()
     args = parser.parse_args()
@@ -600,3 +600,7 @@ if __name__ == "__main__":
             target_curvature=args.curv_type,
             debug=args.debug,
         )
+
+
+if __name__ == "__main__":
+    main()
