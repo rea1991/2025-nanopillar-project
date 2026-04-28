@@ -435,48 +435,60 @@ def process_one(
     avg_dist_1 = dists.mean().item()
     print(f"Average nucleus–alpha-wrap distance at pillar barycenters: {avg_dist_1:.4f}")
 
-    ### PSEUDO-RANDOM PROJECTIONS
-    from point_sampling import sample_k_farthest_points_in_shrunk_aabb
+    ### POINTS BETWEEN PILLARS
 
-    # Generate new points inside the bounding box shrunk by eps:
-    k = 24
-    eps = 1
-    new_pts = sample_k_farthest_points_in_shrunk_aabb(relevant_pillar_barycenters[:, 1:], k=k, eps=eps, avoid_prev=True)
-    new_pts = np.column_stack((np.full((new_pts.shape[0], 1), relevant_pillar_barycenters[:, 0].mean()), new_pts))
+    from point_sampling import sample_centroids_from_filtered_triangulation
 
+    new_pts, tri, mask_eq = sample_centroids_from_filtered_triangulation(
+        relevant_pillar_barycenters[:, 1:],
+        equilateral_tol=1.05,  # up to 5% side-length variation
+        min_edge_length=0.0,  # set >0 if you want to skip very small triangles
+    )
     # Plot sampling
     if debug and out_dir is not None:
         fig, ax = plt.subplots(figsize=(6, 6))
+
+        # All triangles (faint gray)
+        for simplex in tri.simplices:
+            tri_coords = relevant_pillar_barycenters[simplex, 1:]
+            tri_closed = np.vstack([tri_coords, tri_coords[0]])
+            ax.plot(tri_closed[:, 0], tri_closed[:, 1], color="0.85", lw=0.5, zorder=1)
+
+        # Equilateral-ish triangles (highlight)
+        for simplex, keep in zip(tri.simplices, mask_eq):
+            if not keep:
+                continue
+            tri_coords = relevant_pillar_barycenters[simplex, 1:]
+            tri_closed = np.vstack([tri_coords, tri_coords[0]])
+            ax.plot(tri_closed[:, 0], tri_closed[:, 1], color="C1", lw=1.2, zorder=2)
+
+        # Original points
         ax.scatter(
-            relevant_pillar_barycenters[:, 2], relevant_pillar_barycenters[:, 1], c="C0", label="original points"
+            relevant_pillar_barycenters[:, 1], relevant_pillar_barycenters[:, 2], c="C0", s=5, label="points", zorder=3
         )
-        ax.scatter(new_pts[:, 2], new_pts[:, 1], c="C3", s=80, marker="X", label="sampled points")
-        for i, p in enumerate(new_pts):
-            ax.annotate(str(i + 1), (p[0], p[1]), color="C3", fontsize=9, xytext=(4, 4), textcoords="offset points")
 
-        xmin, ymin = relevant_pillar_barycenters[:, [2, 1]].min(axis=0)
-        xmax, ymax = relevant_pillar_barycenters[:, [2, 1]].max(axis=0)
-        xmin_s, ymin_s = xmin + eps, ymin + eps
-        xmax_s, ymax_s = xmax - eps, ymax - eps
+        # Centroids of equilateral-ish triangles
+        if new_pts.size > 0:
+            ax.scatter(
+                new_pts[:, 0],
+                new_pts[:, 1],
+                c="C3",
+                s=30,
+                marker="X",
+                label="centroids of almost-equilateral triangles",
+                zorder=4,
+            )
 
-        rect_x = [xmin, xmax, xmax, xmin, xmin]
-        rect_y = [ymin, ymin, ymax, ymax, ymin]
-        rect_xs = [xmin_s, xmax_s, xmax_s, xmin_s, xmin_s]
-        rect_ys = [ymin_s, ymin_s, ymax_s, ymax_s, ymin_s]
-        ax.plot(rect_x, rect_y, c="k", lw=1, ls="--", label="original AABB")
-        ax.plot(rect_xs, rect_ys, c="k", lw=1, label=f"shrunk AABB (eps={eps})")
-
-        # x- and y- limits
         ax.set_aspect("equal", "box")
-        ax.set_xlim(xmin - 0.05, xmax + 0.05)
-        ax.set_ylim(ymin - 0.05, ymax + 0.05)
-
-        # Shrink axes width to make room on the right for the legend
-        fig.subplots_adjust(right=0.75)
-        ax.legend(loc="center left", bbox_to_anchor=(1, 0.5), frameon=True)
+        ax.set_title("Delaunay triangulation and centroids of almost-equilateral triangles")
+        ax.legend(loc="best")
+        plt.tight_layout()
 
         fig.savefig(os.path.join(out_dir, "debug/sampling.png"), dpi=300)
         plt.close(fig)
+
+    # Add dimension to make points 3D (as for the pillar barycenters)
+    new_pts = np.column_stack((np.full((new_pts.shape[0], 1), relevant_pillar_barycenters[:, 0].mean()), new_pts))
 
     # List of square regions away from pillars:
     outer_projs = []
