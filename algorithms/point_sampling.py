@@ -2,12 +2,12 @@
 #
 # SPDX-License-Identifier: MIT
 
-from typing import Tuple
+from typing import Optional, Tuple
 
 import matplotlib.pyplot as plt
 import numpy as np
 from numpy.typing import NDArray
-from scipy.spatial import Voronoi
+from scipy.spatial import Delaunay, Voronoi
 
 
 def farthest_point_in_shrunk_aabb(sites: NDArray[float], eps: float = 0.0) -> Tuple[NDArray[float], float]:
@@ -172,6 +172,67 @@ def sample_k_farthest_points_in_shrunk_aabb(
         if avoid_prev:
             sites = np.vstack((sites, pt))
     return np.asarray(samples)
+
+
+def sample_centroids_from_filtered_triangulation(
+    points: NDArray[float],
+    equilateral_tol: Optional[float] = 1.05,
+    min_edge_length: Optional[float] = 0.0,
+) -> tuple[NDArray[float], Delaunay, NDArray[bool]]:
+    """
+    This function aims at sampling 2D points in-between (x,y)-projected barycentres of pillars. To do so, we apply a
+    heuristic procedure: from a point cloud, compute Delaunay triangulation, keep only 'almost equilateral' triangles,
+    and return their centroids.
+
+    Parameters
+    ----------
+    points : NDArray[float]
+        Array of 2D points, shape (N, 2).
+    equilateral_tol : Optional[float]
+        Threshold on ratio max_side/min_side. A triangle is kept if this ratio <= equilateral_tol. For example:
+        - 1.0  -> only perfectly equilateral (numerically unrealistic)
+        - 1.05 -> sides may differ up to 5%
+        - 1.2  -> more permissive, up to 20% difference
+    min_edge_length : Optional[float]
+        Filter out triangles whose shortest edge is below this length (to avoid tiny degenerates near noise/duplicates).
+
+    Returns
+    -------
+    centroids : NDArray[float]
+        Centroids of triangles that pass the equilateral filter, shape is (K, 2).
+    tri : scipy.spatial.Delaunay
+        The Delaunay triangulation of the points.
+    mask_equilateral : NDArray[bool]
+        Boolean array of length tri.simplices.shape[0], True for triangles that passed the filter.
+    """
+    pts = np.asarray(points, dtype=float)
+    tri = Delaunay(pts)
+    centroids = []
+    mask_equilateral = np.zeros(len(tri.simplices), dtype=bool)
+
+    for k, simplex in enumerate(tri.simplices):
+        p0 = pts[simplex[0]]
+        p1 = pts[simplex[1]]
+        p2 = pts[simplex[2]]
+
+        # Side lengths
+        a = np.linalg.norm(p1 - p0)
+        b = np.linalg.norm(p2 - p1)
+        c = np.linalg.norm(p0 - p2)
+        lengths = np.array([a, b, c])
+
+        # Skip very small triangles if desired
+        if min_edge_length > 0.0 and lengths.min() < min_edge_length:
+            continue
+
+        # Check whether the triangle is 'almost equilateral'
+        ratio = lengths.max() / lengths.min() if lengths.min() > 0 else np.inf
+        if ratio <= equilateral_tol:
+            mask_equilateral[k] = True
+            ctri = (p0 + p1 + p2) / 3.0
+            centroids.append(ctri)
+
+    return np.array(centroids), tri, mask_equilateral
 
 
 if __name__ == "__main__":
