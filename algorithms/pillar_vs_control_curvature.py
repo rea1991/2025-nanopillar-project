@@ -321,6 +321,10 @@ def process_one(
     verts_alpha_wrap = np.array(alpha_wrap.current_mesh().vertex_matrix())
     faces_alpha_wrap = np.array(alpha_wrap.current_mesh().face_matrix())
 
+    # Save alpha-wrap mesh
+    if debug:
+        alpha_wrap.save_current_mesh(str(out_dir / "debug/alpha_wrap.ply"))
+
     # Load curvature matrix: shape (N_vertices, 6)
     curv_matrix = np.load(curv_path)
     idx_target_curvature = CURVATURE_IDX[target_curvature]
