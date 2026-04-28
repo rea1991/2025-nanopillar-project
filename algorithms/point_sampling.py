@@ -135,7 +135,9 @@ def farthest_point_in_shrunk_aabb(sites: NDArray[float], eps: float = 0.0) -> Tu
     return best_pt, float(best_dist)
 
 
-def sample_k_shrunk(points: NDArray[float], k: int, eps: float = 0.0, avoid_prev: bool = True) -> NDArray[float]:
+def sample_k_farthest_points_in_shrunk_aabb(
+    points: NDArray[float], k: int, eps: float = 0.0, avoid_prev: bool = True
+) -> NDArray[float]:
     """
     Greedy farthest-point sampling inside the bounding box shrunk by `eps`.
 
@@ -183,7 +185,7 @@ if __name__ == "__main__":
     pts = np.random.rand(30, 2)
 
     # Generate new points inside the bounding box shrunk by eps:
-    new_pts = sample_k_shrunk(pts, k, eps=eps, avoid_prev=True)
+    new_pts = sample_k_farthest_points_in_shrunk_aabb(pts, k, eps=eps, avoid_prev=True)
 
     # Plot results
     fig, ax = plt.subplots(figsize=(6, 6))

@@ -433,12 +433,12 @@ def process_one(
     print(f"Average nucleus–alpha-wrap distance at pillar barycenters: {avg_dist.item():.4f}")
 
     ### PSEUDO-RANDOM PROJECTIONS
-    from farthest_point_refinement import sample_k_shrunk
+    from point_sampling import sample_k_farthest_points_in_shrunk_aabb
 
     # Generate new points inside the bounding box shrunk by eps:
     k = 24
     eps = 1
-    new_pts = sample_k_shrunk(relevant_pillar_barycenters[:, 1:], k=k, eps=eps, avoid_prev=True)
+    new_pts = sample_k_farthest_points_in_shrunk_aabb(relevant_pillar_barycenters[:, 1:], k=k, eps=eps, avoid_prev=True)
     new_pts = np.column_stack((np.full((new_pts.shape[0], 1), relevant_pillar_barycenters[:, 0].mean()), new_pts))
 
     # Plot sampling
