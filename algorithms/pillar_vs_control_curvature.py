@@ -377,6 +377,9 @@ def process_one(
             nb_projs.append(nb_proj)
             relevant_pillar_barycenters.append(pillar_barycenter)
 
+    if len(relevant_pillar_barycenters) == 0:
+        print("No pillars were relevant for the current curvature.")
+        return
     relevant_pillar_barycenters = np.stack(relevant_pillar_barycenters, axis=0)
     if debug:
         np.savetxt(os.path.join(out_dir, "debug/relevant_pillar_barycenters.xyz"), relevant_pillar_barycenters)
@@ -526,7 +529,8 @@ def process_one(
 
         # Project barycenter on alpha wrap
         intersections_alpha_wrap = linear_algebra.mesh_xline_intersection(verts_alpha_wrap, faces_alpha_wrap, new_pt)
-
+        if len(intersections_nucleus) == 0 or len(intersections_alpha_wrap) == 0:
+            continue
         # Keep only intersection points closest to bottom
         intersections_nucleus = intersections_nucleus[np.argmin(intersections_nucleus[:, 0])]
         intersections_alpha_wrap = intersections_alpha_wrap[np.argmin(intersections_alpha_wrap[:, 0])]
