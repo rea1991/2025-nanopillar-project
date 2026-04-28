@@ -375,10 +375,6 @@ def process_one(
         # Store to compute average projection
         if nb_proj is not None:
             nb_projs.append(nb_proj)
-
-        # Store to measure the depth of pillar-induced invagination
-        # #TODO: should we join this if statement with the previous one?
-        if is_pillar_barycenter_under_nucleus:
             relevant_pillar_barycenters.append(pillar_barycenter)
 
     relevant_pillar_barycenters = np.stack(relevant_pillar_barycenters, axis=0)
