@@ -9,6 +9,7 @@ import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 import pymeshlab
+import scipy
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import LinearSegmentedColormap, Normalize
 from numpy.typing import NDArray
@@ -20,6 +21,7 @@ import linear_algebra
 import meshlab_colormap
 import parse_filenames
 import quantify_pillar_nucleus_proximity as qpnp
+from point_sampling import sample_centroids_from_filtered_triangulation
 
 CURVATURE_IDX = {
     "mean_curvature": 0,
@@ -291,6 +293,81 @@ def projected_local_neighborhood(
     return proj, is_p_under_mesh
 
 
+def plot_sampling(
+    pts: NDArray[float],
+    new_pts: NDArray[float],
+    tri: scipy.spatial.Delaunay,
+    mask_eq: NDArray[bool],
+    out_dir: pathlib.Path,
+    filename: str = "sampling.png",
+) -> None:
+    """
+    Plot Delaunay triangulation of input 2D points and highlight almost-equilateral triangles and their centroids.
+
+    Parameters
+    ----------
+    pts : NDArray[float]
+        Array of input points.
+    new_pts : NDArray[float]
+        Centroids of almost-equilateral triangles.
+    tri : scipy.spatial.Delaunay
+        Delaunay triangulation built on input points.
+    mask_eq : NDArray[bool]
+        Boolean mask of length tri.simplices.shape[0], True for almost-equilateral triangles.
+    out_dir : Path or None
+        Output directory where the image is saved.
+    filename : str, optional
+        Name of the output image file.
+    """
+
+    fig, ax = plt.subplots(figsize=(6, 6))
+
+    # All triangles (faint gray)
+    for simplex in tri.simplices:
+        tri_coords = pts[simplex]
+        tri_closed = np.vstack([tri_coords, tri_coords[0]])
+        ax.plot(tri_closed[:, 0], tri_closed[:, 1], color="0.85", lw=0.5, zorder=1)
+
+    # Equilateral-ish triangles (highlight)
+    for simplex, keep in zip(tri.simplices, mask_eq):
+        if not keep:
+            continue
+        tri_coords = pts[simplex]
+        tri_closed = np.vstack([tri_coords, tri_coords[0]])
+        ax.plot(tri_closed[:, 0], tri_closed[:, 1], color="C1", lw=1.2, zorder=2)
+
+    # Original points
+    ax.scatter(
+        pts[:, 0],
+        pts[:, 1],
+        c="C0",
+        s=5,
+        label="input points",
+        zorder=3,
+    )
+
+    # Centroids of equilateral-ish triangles
+    if new_pts.size > 0:
+        ax.scatter(
+            new_pts[:, 0],
+            new_pts[:, 1],
+            c="C3",
+            s=30,
+            marker="X",
+            label="new points",
+            zorder=4,
+        )
+
+    ax.set_aspect("equal", "box")
+    ax.set_title("Delaunay-based sampling")
+    ax.legend(loc="best")
+    plt.tight_layout()
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_dir / filename, dpi=300)
+    plt.close(fig)
+
+
 def process_one(
     mesh_path: pathlib.Path,
     curv_path: pathlib.Path,
@@ -339,6 +416,8 @@ def process_one(
 
     # Load pillar coordinates
     pillars_coords = np.load(pillar_coords_path)
+
+    # 1) NEIGHBORHOOD PROJECTION AROUND PILLARS
 
     # List of projections
     nb_projs = []
@@ -434,63 +513,31 @@ def process_one(
     avg_dist_1 = dists.mean().item()
     print(f"Average nucleus–alpha-wrap distance at pillar barycenters: {avg_dist_1:.4f}")
 
-    ### POINTS BETWEEN PILLARS
+    # 2) NEIGHBORHOOD PROJECTION BETWEEN PILLARS
+
+    # Sample new points (in 2D)
     if relevant_pillar_barycenters.shape[0] < 3:
         print("Not enough pillars to applying the point-sampling method. Stopping here.")
         return
-
-    from point_sampling import sample_centroids_from_filtered_triangulation
-
     new_pts, tri, mask_eq = sample_centroids_from_filtered_triangulation(
         relevant_pillar_barycenters[:, 1:],
         equilateral_tol=1.05,  # up to 5% side-length variation
         min_edge_length=0.0,  # set >0 if you want to skip very small triangles
     )
-    # Plot sampling
-    if debug and out_dir is not None:
-        fig, ax = plt.subplots(figsize=(6, 6))
-
-        # All triangles (faint gray)
-        for simplex in tri.simplices:
-            tri_coords = relevant_pillar_barycenters[simplex, 1:]
-            tri_closed = np.vstack([tri_coords, tri_coords[0]])
-            ax.plot(tri_closed[:, 0], tri_closed[:, 1], color="0.85", lw=0.5, zorder=1)
-
-        # Equilateral-ish triangles (highlight)
-        for simplex, keep in zip(tri.simplices, mask_eq):
-            if not keep:
-                continue
-            tri_coords = relevant_pillar_barycenters[simplex, 1:]
-            tri_closed = np.vstack([tri_coords, tri_coords[0]])
-            ax.plot(tri_closed[:, 0], tri_closed[:, 1], color="C1", lw=1.2, zorder=2)
-
-        # Original points
-        ax.scatter(
-            relevant_pillar_barycenters[:, 1], relevant_pillar_barycenters[:, 2], c="C0", s=5, label="points", zorder=3
-        )
-
-        # Centroids of equilateral-ish triangles
-        if new_pts.size > 0:
-            ax.scatter(
-                new_pts[:, 0],
-                new_pts[:, 1],
-                c="C3",
-                s=30,
-                marker="X",
-                label="centroids of almost-equilateral triangles",
-                zorder=4,
-            )
-
-        ax.set_aspect("equal", "box")
-        ax.set_title("Delaunay triangulation and centroids of almost-equilateral triangles")
-        ax.legend(loc="best")
-        plt.tight_layout()
-
-        fig.savefig(os.path.join(out_dir, "debug/sampling.png"), dpi=300)
-        plt.close(fig)
 
     # Add dimension to make points 3D (as for the pillar barycenters)
     new_pts = np.column_stack((np.full((new_pts.shape[0], 1), relevant_pillar_barycenters[:, 0].mean()), new_pts))
+
+    # Plot sampling
+    if debug and out_dir is not None:
+        plot_sampling(
+            pts=relevant_pillar_barycenters[:, 1:],
+            new_pts=new_pts[:, 1:],
+            tri=tri,
+            mask_eq=mask_eq,
+            out_dir=out_dir / "debug",
+            filename="sampling_between_pillars.png",
+        )
 
     # List of square regions away from pillars:
     outer_projs = []
@@ -601,6 +648,8 @@ def main() -> None:
 
     for mesh_path, curv_path, pillar_coords_path in zip(args.mesh, args.curv_values, args.pillar_coords):
 
+        print(f"\nProcessing {mesh_path}...")
+
         # Define a per-nucleus output directory
         nuc_name = pathlib.Path(mesh_path).parent.name  # e.g. "nuc1"
         out_dir = args.out_dir / pillar_coords_path.stem.split("_nuc")[0] / nuc_name
@@ -609,7 +658,6 @@ def main() -> None:
         else:
             out_dir.mkdir(parents=True, exist_ok=True)
 
-        print(f"Processing {mesh_path}...")
         process_one(
             mesh_path=mesh_path,
             curv_path=curv_path,
