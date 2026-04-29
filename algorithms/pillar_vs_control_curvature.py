@@ -2,7 +2,7 @@ import argparse
 import os
 import pathlib
 import sys
-from typing import Optional, Tuple
+from typing import Optional, Sequence, Tuple
 
 import geometry_processing
 import matplotlib
@@ -368,6 +368,85 @@ def plot_sampling(
     plt.close(fig)
 
 
+def save_and_plot_mean_projection(
+    projs: Sequence[NDArray[float]],
+    curvs: NDArray[float],
+    out_dir: pathlib.Path,
+    npy_name: str,
+    png_name: str,
+    title: str,
+    cmap_full_data_range: Optional[bool] = True,
+    plo: Optional[float] = 10.0,
+    phi: Optional[float] = 90.0,
+    debug: Optional[bool] = False,
+) -> NDArray[float]:
+    """
+    Compute the mean of a list of 2D projections, save it to .npy,
+    and optionally plot it.
+
+    Parameters
+    ----------
+    projs : sequence of NDArray[float]
+        List of projection arrays, all with the same shape.
+    curvs : NDArray[float]
+        Curvature array passed to plot_meshlab_projection.
+    out_dir : Path
+        Output directory.
+    npy_name : str
+        Filename for the .npy file (e.g. "mean_of_projs_near_pillars.npy").
+    png_name : str
+        Filename for the .png file (e.g. "mean_of_projs_near_pillars.png").
+    title : str
+        Title for the plot.
+    cmap_full_data_range : Optional[bool]
+            If True, build a composite colormap over the full data range of ``curvs``, with red/blue clamping outside
+            the [``plo``, ``phi``] percentiles. If False, use only the interior ramp corresponding to
+            [``minq``, ``maxq``] (the percentile cutoffs).
+    plo : Optional[float]
+        Lower percentile (in [0, 100]) used for clipping and for the lower cutoff of the interior ramp.
+    phi :  Optional[float]
+        Upper percentile (in [0, 100]) used for clipping and for the upper cutoff of the interior ramp.
+    debug : Optional[bool]
+        If True, generate the plot and store it in the "debug" subdirectory of ``out_dir``.
+
+
+    Returns
+    -------
+    mean_proj : NDArray[float]
+        The averaged projection array.
+    """
+
+    # Compute the mean projection
+    projs = list(projs)
+    if len(projs) == 0:
+        raise ValueError("projs must be non-empty")
+    mean_proj = np.zeros(projs[0].shape)
+    for p in projs:
+        mean_proj += p / len(projs)
+    np.save(out_dir / npy_name, mean_proj)
+
+    # Optionally plot the mean projection and save it to a file
+    if debug:
+        fig, ax = plt.subplots(1, 1, figsize=(5, 5))
+        rgba_mean, mappable, cbar_text = plot_meshlab_projection(
+            mean_proj,
+            curvs,
+            cmap_full_data_range=cmap_full_data_range,
+            plo=plo,
+            phi=phi,
+        )
+        ax.imshow(rgba_mean, interpolation="nearest")
+        cbar = plt.colorbar(mappable, ax=ax)
+        cbar.set_label(cbar_text)
+        ax.set_title(title)
+        ax.axis("off")
+        (out_dir / "debug").mkdir(parents=True, exist_ok=True)
+        fig.savefig(out_dir / "debug" / png_name, dpi=300)
+        plt.close(fig)
+
+    return mean_proj
+
+
 def process_one(
     mesh_path: pathlib.Path,
     curv_path: pathlib.Path,
@@ -422,7 +501,7 @@ def process_one(
     # List of projections
     nb_projs = []
 
-    # Loop over pillars
+    # Extract relevant pillars and neighborhood projections
     relevant_pillar_barycenters = []
     for key in pillars_coords.files:
 
@@ -432,7 +511,7 @@ def process_one(
         # Compute pillar barycenter
         pillar_barycenter = np.mean(pillar, axis=0)
 
-        # 1) BARYCENTER CLASSIFICATION + PROJECTION
+        # Barycenter classification & neighborhood projection
         nb_proj, is_pillar_barycenter_under_nucleus = projected_local_neighborhood(
             verts,
             curvs,
@@ -455,7 +534,6 @@ def process_one(
         if nb_proj is not None:
             nb_projs.append(nb_proj)
             relevant_pillar_barycenters.append(pillar_barycenter)
-
     if len(relevant_pillar_barycenters) == 0:
         print("No pillars were relevant for the current curvature.")
         return
@@ -463,25 +541,19 @@ def process_one(
     if debug:
         np.savetxt(os.path.join(out_dir, "debug/relevant_pillar_barycenters.xyz"), relevant_pillar_barycenters)
 
-    # Compute average projection
-    mean_of_nb_projs = np.zeros(nb_projs[0].shape)
-    for i in range(len(nb_projs)):
-        mean_of_nb_projs += nb_projs[i] / len(nb_projs)
-    np.save(os.path.join(out_dir, "mean_of_projs_near_pillars.npy"), mean_of_nb_projs)
-
-    # Plot: avg. projection around pillars
-    if debug:
-        fig, ax = plt.subplots(1, 1, figsize=(5, 5))
-        rgba_mean_of_nb_projs, mappable, cbar_text = plot_meshlab_projection(
-            mean_of_nb_projs, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
-        )
-        ax.imshow(rgba_mean_of_nb_projs, interpolation="nearest")
-        cbar = plt.colorbar(mappable, ax=ax)
-        cbar.set_label(cbar_text)
-        ax.set_title("Mean projection around pillars")
-        ax.axis("off")  # hide pixel axes; remove if you want them visible
-        fig.savefig(os.path.join(out_dir, "debug/mean_of_projs_near_pillars.png"), dpi=300)
-        plt.close(fig)
+    # Compute mean projection
+    _ = save_and_plot_mean_projection(
+        projs=nb_projs,
+        curvs=curvs,
+        out_dir=out_dir,
+        npy_name="mean_of_projs_around_pillars.npy",
+        png_name="mean_of_projs_around_pillars.png",
+        title="Mean projection around pillars",
+        cmap_full_data_range=cmap_full_data_range,
+        plo=plo,
+        phi=phi,
+        debug=debug,
+    )
 
     # Measure the depth of pillar-induced invagination
     projections_on_nucleus = []
@@ -515,7 +587,7 @@ def process_one(
 
     # 2) NEIGHBORHOOD PROJECTION BETWEEN PILLARS
 
-    # Sample new points (in 2D)
+    # Sample new points (in 2D) and then lift them to 3D
     if relevant_pillar_barycenters.shape[0] < 3:
         print("Not enough pillars to applying the point-sampling method. Stopping here.")
         return
@@ -524,11 +596,9 @@ def process_one(
         equilateral_tol=1.05,  # up to 5% side-length variation
         min_edge_length=0.0,  # set >0 if you want to skip very small triangles
     )
-
-    # Add dimension to make points 3D (as for the pillar barycenters)
     new_pts = np.column_stack((np.full((new_pts.shape[0], 1), relevant_pillar_barycenters[:, 0].mean()), new_pts))
 
-    # Plot sampling
+    # Plot sampling in debug mode
     if debug and out_dir is not None:
         plot_sampling(
             pts=relevant_pillar_barycenters[:, 1:],
@@ -539,7 +609,7 @@ def process_one(
             filename="sampling_between_pillars.png",
         )
 
-    # List of square regions away from pillars:
+    # Neighborhood projections
     outer_projs = []
     for n_new_pt, new_pt in enumerate(new_pts):
         outer_proj, is_pillar_barycenter_under_nucleus = projected_local_neighborhood(
@@ -565,25 +635,18 @@ def process_one(
         return
 
     # Projecting square regions away from pillars:
-    if len(outer_projs) > 0:
-        mean_of_outer_projs = np.zeros(outer_projs[0].shape)
-        for i in range(len(outer_projs)):
-            mean_of_outer_projs += outer_projs[i] / len(outer_projs)
-        np.save(os.path.join(out_dir, "mean_of_projs_away_pillars.npy"), mean_of_outer_projs)
-
-        # Plot: avg. projection away from pillars
-        if debug:
-            fig, ax = plt.subplots(1, 1, figsize=(5, 5))
-            rgba_mean_of_outer_projs, mappable, cbar_text = plot_meshlab_projection(
-                mean_of_outer_projs, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
-            )
-            ax.imshow(rgba_mean_of_outer_projs, interpolation="nearest")
-            cbar = plt.colorbar(mappable, ax=ax)
-            cbar.set_label(cbar_text)
-            ax.set_title("Mean projection between pillars")
-            ax.axis("off")  # hide pixel axes; remove if you want them visible
-            fig.savefig(os.path.join(out_dir, "debug/mean_of_projs_away_pillars.png"), dpi=300)
-            plt.close(fig)
+    _ = save_and_plot_mean_projection(
+        projs=outer_projs,
+        curvs=curvs,
+        out_dir=out_dir,
+        npy_name="mean_of_projs_away_pillars.npy",
+        png_name="mean_of_projs_away_pillars.png",
+        title="Mean projection between pillars",
+        cmap_full_data_range=cmap_full_data_range,
+        plo=plo,
+        phi=phi,
+        debug=debug,
+    )
 
     # NUCLEUS-ALPHA WRAP DIFFERENCE IN DEPTH FOR PSEUDORANDOM POINTS
     inter_nucleus_projections_on_nucleus = []
