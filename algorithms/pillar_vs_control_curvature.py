@@ -447,6 +447,91 @@ def save_and_plot_mean_projection(
     return mean_proj
 
 
+def compute_mean_depth(
+    points: NDArray[float],
+    verts_1: NDArray[float],
+    faces_1: NDArray[int],
+    verts_2: NDArray[float],
+    faces_2: NDArray[int],
+    out_dir: Optional[pathlib.Path] = None,
+    debug: Optional[bool] = False,
+    filename_prefix: Optional[str] = "",
+) -> Tuple[Optional[NDArray[float]], Optional[NDArray[float]], Optional[float]]:
+    """
+    This function computes the mean depth at given points as the mean distance between the projections of the points
+    onto two input meshes: the nucleus and its alpha-wrap. For each input point, it intersects a vertical line with
+    the two meshes and keep, on each, the intersection closest to the bottom. It then computes distances between
+    matched intersections and average.
+
+    Parameters
+    ----------
+    points : NDArray[float]
+        Array of 3D points, shape (N, 3).
+    verts_1, faces_1 : NDArray[float], NDArray[int]
+        Vertices and faces of the first mesh (the nucleus).
+    verts_2, faces_2 : NDArray[float], NDArray[int]
+        Vertices and faces of the second mesh (the alpha-wrap).
+    out_dir : Optional[Path]
+        Folder where debug XYZ files are saved. If None, no file is written.
+    debug : Optional[bool]
+        If True, save projections as XYZ files (if any).
+    filename_prefix : Optional[str]
+        Prefix for filenames, e.g. "pillar_" or "inter_nucleus_".
+
+    Returns
+    -------
+    proj_1 : NDArray[float] or None
+        Projection points on the first mesh, or None if no valid intersection is found.
+    proj_2 : NDArray[float] or None
+        Projection points on the second mesh, or None if no valid intersection is found.
+    avg_dist : float or None
+        Mean distance between proj_1 and proj_2, or None if no valid intersection is found.
+    """
+
+    projections_on_1 = []
+    projections_on_2 = []
+
+    for p in points:
+        # Intersections with mesh 1
+        inter_1 = linear_algebra.mesh_xline_intersection(verts_1, faces_1, p)
+        # Intersections with mesh 2
+        inter_2 = linear_algebra.mesh_xline_intersection(verts_2, faces_2, p)
+
+        # Skip if no intersections on either mesh
+        if inter_1 is None or inter_2 is None or len(inter_1) == 0 or len(inter_2) == 0:
+            continue
+
+        # Keep the closest intersection along axis 0 (as in your current code)
+        inter_1 = inter_1[np.argmin(inter_1[:, 0])]
+        inter_2 = inter_2[np.argmin(inter_2[:, 0])]
+        projections_on_1.append(inter_1)
+        projections_on_2.append(inter_2)
+
+    if len(projections_on_1) == 0:
+        print("No valid intersections found for given points.")
+        return None, None, None
+
+    proj_1 = np.stack(projections_on_1, axis=0)
+    proj_2 = np.stack(projections_on_2, axis=0)
+
+    if debug and out_dir is not None:
+        debug_dir = out_dir / "debug"
+        debug_dir.mkdir(parents=True, exist_ok=True)
+        np.savetxt(
+            debug_dir / f"{filename_prefix}projections_on_nucleus.xyz",
+            proj_1,
+        )
+        np.savetxt(
+            debug_dir / f"{filename_prefix}projections_on_alpha_wrap.xyz",
+            proj_2,
+        )
+
+    dists = np.linalg.norm(proj_1 - proj_2, axis=1)
+    avg_dist = dists.mean().item()
+
+    return proj_1, proj_2, avg_dist
+
+
 def process_one(
     mesh_path: pathlib.Path,
     curv_path: pathlib.Path,
@@ -556,34 +641,20 @@ def process_one(
     )
 
     # Measure the depth of pillar-induced invagination
-    projections_on_nucleus = []
-    projections_on_alpha_wraps = []
-    for pillar_barycenter in relevant_pillar_barycenters:
-
-        # Project barycenter on nuclear surface
-        intersections_nucleus = linear_algebra.mesh_xline_intersection(verts, faces, pillar_barycenter)
-
-        # Project barycenter on alpha wrap
-        intersections_alpha_wrap = linear_algebra.mesh_xline_intersection(
-            verts_alpha_wrap, faces_alpha_wrap, pillar_barycenter
-        )
-
-        # Keep only intersection points closest to pillars
-        intersections_nucleus = intersections_nucleus[np.argmin(intersections_nucleus[:, 0])]
-        intersections_alpha_wrap = intersections_alpha_wrap[np.argmin(intersections_alpha_wrap[:, 0])]
-
-        # Store these intersection points
-        projections_on_nucleus.append(intersections_nucleus)
-        projections_on_alpha_wraps.append(intersections_alpha_wrap)
-
-    projections_on_nucleus = np.stack(projections_on_nucleus, axis=0)
-    projections_on_alpha_wraps = np.stack(projections_on_alpha_wraps, axis=0)
-    if debug:
-        np.savetxt(os.path.join(out_dir, "debug/projections_on_nucleus.xyz"), projections_on_nucleus)
-        np.savetxt(os.path.join(out_dir, "debug/projections_on_alpha_wraps.xyz"), projections_on_alpha_wraps)
-    dists = np.linalg.norm(projections_on_nucleus - projections_on_alpha_wraps, axis=1)
-    avg_dist_1 = dists.mean().item()
-    print(f"Average nucleus–alpha-wrap distance at pillar barycenters: {avg_dist_1:.4f}")
+    proj_nucleus, proj_alpha, avg_dist_1 = compute_mean_depth(
+        points=relevant_pillar_barycenters,
+        verts_1=verts,
+        faces_1=faces,
+        verts_2=verts_alpha_wrap,
+        faces_2=faces_alpha_wrap,
+        out_dir=out_dir,
+        debug=debug,
+        filename_prefix="pillar_",
+    )
+    if avg_dist_1 is None:
+        print("No valid intersections found for pseudorandom points.")
+    else:
+        print(f"Average nucleus–alpha-wrap distance at pillar barycenters: {avg_dist_1:.4f}")
 
     # 2) NEIGHBORHOOD PROJECTION BETWEEN PILLARS
 
@@ -648,47 +719,21 @@ def process_one(
         debug=debug,
     )
 
-    # NUCLEUS-ALPHA WRAP DIFFERENCE IN DEPTH FOR PSEUDORANDOM POINTS
-    inter_nucleus_projections_on_nucleus = []
-    inter_nucleus_projections_on_alpha_wraps = []
-    for new_pt in new_pts:
-        # Project barycenter on nuclear surface
-        intersections_nucleus = linear_algebra.mesh_xline_intersection(verts, faces, new_pt)
-
-        # Project barycenter on alpha wrap
-        intersections_alpha_wrap = linear_algebra.mesh_xline_intersection(verts_alpha_wrap, faces_alpha_wrap, new_pt)
-        if len(intersections_nucleus) == 0 or len(intersections_alpha_wrap) == 0:
-            continue
-        # Keep only intersection points closest to bottom
-        intersections_nucleus = intersections_nucleus[np.argmin(intersections_nucleus[:, 0])]
-        intersections_alpha_wrap = intersections_alpha_wrap[np.argmin(intersections_alpha_wrap[:, 0])]
-
-        # Store these intersection points
-        inter_nucleus_projections_on_nucleus.append(intersections_nucleus)
-        inter_nucleus_projections_on_alpha_wraps.append(intersections_alpha_wrap)
-
-    if len(inter_nucleus_projections_on_nucleus) == 0:
+    # Nucleus-alpha-wrap difference in depth for sampled points
+    proj_nucleus_inter, proj_alpha_inter, avg_dist_2 = compute_mean_depth(
+        points=new_pts,
+        verts_1=verts,
+        faces_1=faces,
+        verts_2=verts_alpha_wrap,
+        faces_2=faces_alpha_wrap,
+        out_dir=out_dir,
+        debug=debug,
+        filename_prefix="inter_nucleus_",
+    )
+    if avg_dist_2 is None:
         print("No valid intersections found for pseudorandom points.")
     else:
-        inter_nucleus_projections_on_nucleus = np.stack(inter_nucleus_projections_on_nucleus, axis=0)
-        inter_nucleus_projections_on_alpha_wraps = np.stack(inter_nucleus_projections_on_alpha_wraps, axis=0)
-        if debug:
-            np.savetxt(
-                os.path.join(out_dir, "debug/inter_nucleus_projections_on_nucleus.xyz"),
-                inter_nucleus_projections_on_nucleus,
-            )
-            np.savetxt(
-                os.path.join(out_dir, "debug/inter_nucleus_projections_on_alpha_wraps.xyz"),
-                inter_nucleus_projections_on_alpha_wraps,
-            )
-
-        dists = np.linalg.norm(inter_nucleus_projections_on_nucleus - inter_nucleus_projections_on_alpha_wraps, axis=1)
-        avg_dist_2 = dists.mean().item()
-
-        print(
-            "Average nucleus–alpha-wrap distance for points between pillars "
-            f"(inter-pillar control points): {avg_dist_2:.4f}"
-        )
+        print(f"Average nucleus–alpha-wrap distance at pseudo-random points: {avg_dist_2:.4f}")
 
     if avg_dist_1 > avg_dist_2:
         print("Pillars produce invaginations")
