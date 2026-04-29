@@ -385,25 +385,24 @@ def process_one(
         np.savetxt(os.path.join(out_dir, "debug/relevant_pillar_barycenters.xyz"), relevant_pillar_barycenters)
 
     # Compute average projection
-    if len(nb_projs) > 0:
-        mean_of_nb_projs = np.zeros(nb_projs[0].shape)
-        for i in range(len(nb_projs)):
-            mean_of_nb_projs += nb_projs[i] / len(nb_projs)
-        np.save(os.path.join(out_dir, "mean_of_projs_near_pillars.npy"), mean_of_nb_projs)
+    mean_of_nb_projs = np.zeros(nb_projs[0].shape)
+    for i in range(len(nb_projs)):
+        mean_of_nb_projs += nb_projs[i] / len(nb_projs)
+    np.save(os.path.join(out_dir, "mean_of_projs_near_pillars.npy"), mean_of_nb_projs)
 
-        # Plot: avg. projection around pillars
-        if debug:
-            fig, ax = plt.subplots(1, 1, figsize=(5, 5))
-            rgba_mean_of_nb_projs, mappable, cbar_text = plot_meshlab_projection(
-                mean_of_nb_projs, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
-            )
-            ax.imshow(rgba_mean_of_nb_projs, interpolation="nearest")
-            cbar = plt.colorbar(mappable, ax=ax)
-            cbar.set_label(cbar_text)
-            ax.set_title("Mean projection around pillars")
-            ax.axis("off")  # hide pixel axes; remove if you want them visible
-            fig.savefig(os.path.join(out_dir, "debug/mean_of_projs_near_pillars.png"), dpi=300)
-            plt.close(fig)
+    # Plot: avg. projection around pillars
+    if debug:
+        fig, ax = plt.subplots(1, 1, figsize=(5, 5))
+        rgba_mean_of_nb_projs, mappable, cbar_text = plot_meshlab_projection(
+            mean_of_nb_projs, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
+        )
+        ax.imshow(rgba_mean_of_nb_projs, interpolation="nearest")
+        cbar = plt.colorbar(mappable, ax=ax)
+        cbar.set_label(cbar_text)
+        ax.set_title("Mean projection around pillars")
+        ax.axis("off")  # hide pixel axes; remove if you want them visible
+        fig.savefig(os.path.join(out_dir, "debug/mean_of_projs_near_pillars.png"), dpi=300)
+        plt.close(fig)
 
     # Measure the depth of pillar-induced invagination
     projections_on_nucleus = []
@@ -436,6 +435,9 @@ def process_one(
     print(f"Average nucleus–alpha-wrap distance at pillar barycenters: {avg_dist_1:.4f}")
 
     ### POINTS BETWEEN PILLARS
+    if relevant_pillar_barycenters.shape[0] < 3:
+        print("Not enough pillars to applying the point-sampling method. Stopping here.")
+        return
 
     from point_sampling import sample_centroids_from_filtered_triangulation
 
@@ -511,26 +513,30 @@ def process_one(
         )
         if outer_proj is not None:
             outer_projs.append(outer_proj)
+    if len(outer_projs) == 0:
+        print("No outer projections were extracted for the  current mesh and set of pillars. Stopping here.")
+        return
 
     # Projecting square regions away from pillars:
-    mean_of_outer_projs = np.zeros(outer_projs[0].shape)
-    for i in range(len(outer_projs)):
-        mean_of_outer_projs += outer_projs[i] / len(outer_projs)
-    np.save(os.path.join(out_dir, "mean_of_projs_away_pillars.npy"), mean_of_outer_projs)
+    if len(outer_projs) > 0:
+        mean_of_outer_projs = np.zeros(outer_projs[0].shape)
+        for i in range(len(outer_projs)):
+            mean_of_outer_projs += outer_projs[i] / len(outer_projs)
+        np.save(os.path.join(out_dir, "mean_of_projs_away_pillars.npy"), mean_of_outer_projs)
 
-    # Plot: avg. projection away from pillars
-    if debug:
-        fig, ax = plt.subplots(1, 1, figsize=(5, 5))
-        rgba_mean_of_outer_projs, mappable, cbar_text = plot_meshlab_projection(
-            mean_of_outer_projs, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
-        )
-        ax.imshow(rgba_mean_of_outer_projs, interpolation="nearest")
-        cbar = plt.colorbar(mappable, ax=ax)
-        cbar.set_label(cbar_text)
-        ax.set_title("Mean projection between pillars")
-        ax.axis("off")  # hide pixel axes; remove if you want them visible
-        fig.savefig(os.path.join(out_dir, "debug/mean_of_projs_away_pillars.png"), dpi=300)
-        plt.close(fig)
+        # Plot: avg. projection away from pillars
+        if debug:
+            fig, ax = plt.subplots(1, 1, figsize=(5, 5))
+            rgba_mean_of_outer_projs, mappable, cbar_text = plot_meshlab_projection(
+                mean_of_outer_projs, curvs, cmap_full_data_range=cmap_full_data_range, plo=plo, phi=phi
+            )
+            ax.imshow(rgba_mean_of_outer_projs, interpolation="nearest")
+            cbar = plt.colorbar(mappable, ax=ax)
+            cbar.set_label(cbar_text)
+            ax.set_title("Mean projection between pillars")
+            ax.axis("off")  # hide pixel axes; remove if you want them visible
+            fig.savefig(os.path.join(out_dir, "debug/mean_of_projs_away_pillars.png"), dpi=300)
+            plt.close(fig)
 
     # NUCLEUS-ALPHA WRAP DIFFERENCE IN DEPTH FOR PSEUDORANDOM POINTS
     inter_nucleus_projections_on_nucleus = []
