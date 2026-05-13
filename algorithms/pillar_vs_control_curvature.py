@@ -546,7 +546,7 @@ def process_one(
     cmap_full_data_range: bool = True,
     target_curvature: str = "mean_curvature",
     debug: bool = False,
-) -> None:
+) -> Tuple[Optional[float], Optional[float]]:
 
     # Load mesh geometry
     mesh_set = pymeshlab.MeshSet()
@@ -621,7 +621,7 @@ def process_one(
             relevant_pillar_barycenters.append(pillar_barycenter)
     if len(relevant_pillar_barycenters) == 0:
         print("No pillars were relevant for the current curvature.")
-        return
+        return None, None
     relevant_pillar_barycenters = np.stack(relevant_pillar_barycenters, axis=0)
     if debug:
         np.savetxt(os.path.join(out_dir, "debug/relevant_pillar_barycenters.xyz"), relevant_pillar_barycenters)
@@ -653,6 +653,7 @@ def process_one(
     )
     if avg_dist_1 is None:
         print("No valid intersections found for pseudorandom points.")
+        return None, None
     else:
         print(f"Average nucleus–alpha-wrap distance at pillar barycenters: {avg_dist_1:.4f}")
 
@@ -661,7 +662,7 @@ def process_one(
     # Sample new points (in 2D) and then lift them to 3D
     if relevant_pillar_barycenters.shape[0] < 3:
         print("Not enough pillars to applying the point-sampling method. Stopping here.")
-        return
+        return avg_dist_1, None
     new_pts, tri, mask_eq = sample_centroids_from_filtered_triangulation(
         relevant_pillar_barycenters[:, 1:],
         equilateral_tol=1.05,  # up to 5% side-length variation
@@ -703,7 +704,7 @@ def process_one(
             outer_projs.append(outer_proj)
     if len(outer_projs) == 0:
         print("No outer projections were extracted for the  current mesh and set of pillars. Stopping here.")
-        return
+        return avg_dist_1, None
 
     # Projecting square regions away from pillars:
     _ = save_and_plot_mean_projection(
@@ -731,15 +732,20 @@ def process_one(
         filename_prefix="inter_nucleus_",
     )
     if avg_dist_2 is None:
-        print("No valid intersections found for pseudorandom points.")
+        print("No valid intersections found for sampled points.")
     else:
         print(f"Average nucleus–alpha-wrap distance at pseudo-random points: {avg_dist_2:.4f}")
 
-    if avg_dist_1 > avg_dist_2:
-        print("Pillars produce invaginations")
-    else:
-        print("Pillars do NOT produce invaginations")
+    # Optional: only compare if both distances are available
+    if (avg_dist_1 is not None) and (avg_dist_2 is not None):
+        if avg_dist_1 > avg_dist_2:
+            print("Pillars produce invaginations")
+        else:
+            print("Pillars do NOT produce invaginations")
+
     print(f"Output saved to {out_dir}\n")
+
+    return avg_dist_1, avg_dist_2
 
 
 def main() -> None:
@@ -766,7 +772,7 @@ def main() -> None:
         else:
             out_dir.mkdir(parents=True, exist_ok=True)
 
-        process_one(
+        _, _ = process_one(
             mesh_path=mesh_path,
             curv_path=curv_path,
             pillar_coords_path=pillar_coords_path,
