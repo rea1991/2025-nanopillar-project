@@ -19,6 +19,11 @@ def group_rows_by_condition(
 ) -> Dict[Tuple[str, str, str], List[Dict[str, Optional[str]]]]:
     groups: Dict[Tuple[str, str, str], List[Dict[str, Optional[str]]]] = {}
     for row in rows:
+        # # Skip if classification is not 1
+        # cls = row.get("classification")
+        # if cls is None or int(cls) != 1:
+        #     continue
+
         t = row.get("time")
         h = row.get("pillar_height")
         p = row.get("pitch")
@@ -315,7 +320,7 @@ def compare_pillar_vs_interpillar_overview(
     fig1.suptitle("Paired pillar vs interpillar distances (all conditions)", fontsize=12)
     fig1.tight_layout(rect=[0, 0, 1, 0.95])
 
-    fname1 = "overview_paired_pillar_vs_interpillar.svg"
+    fname1 = "overview_pillar_vs_interpillar.svg"
     out_path1 = out_dir / fname1
     fig1.savefig(out_path1, dpi=200)
     plt.close(fig1)
@@ -324,7 +329,8 @@ def compare_pillar_vs_interpillar_overview(
 
     # ---------------------------------------------------------------------
     # 2) Two stacked axes: boxplots of differences for 6h (top) and 24h (bottom)
-    #    with color coding by (time, height)
+    #    with color coding by (time, height), and three boxes per condition
+    #    (REP1, REP2, REP3) side-by-side.
     # ---------------------------------------------------------------------
 
     def _height_group(h: str) -> str:
@@ -339,36 +345,80 @@ def compare_pillar_vs_interpillar_overview(
             return "1600"
         return "other"
 
-    # Helper to collect data for a given time, ordered by height_group then pitch,
-    # and to keep track of the (height, pitch) metadata per point.
-    def _collect_for_time(time_value: str):
-        subset = [((t, h, p), pairs) for (t, h, p), pairs in sorted_items if t == time_value]
-        # sort by (height_group, pitch) so 1000 comes before 1600
-        subset = sorted(
-            subset,
-            key=lambda item: (_height_group(item[0][1]), item[0][2]),
+    def _collect_for_time_with_reps(time_value: str):
+        """
+        For a given time ('6h' or '24h'), collect:
+          - condition_labels: list of 'h=..., p=...' in plotting order,
+          - condition_heights: same length list of raw pillar_height strings,
+          - cond_to_exp_to_diffs: dict[label][experiment] -> list of diffs.
+
+        Assumes every (time, h, p) has all three experiments REP1, REP2, REP3.
+        """
+        # (time, h, p) -> {exp -> list[diff]}
+        tmp: Dict[Tuple[str, str, str], Dict[str, List[float]]] = {}
+        # Also keep height for each condition
+        cond_height: Dict[Tuple[str, str, str], str] = {}
+
+        for row in rows:
+            t = row.get("time")
+            h = row.get("pillar_height")
+            p = row.get("pitch")
+            exp = row.get("experiment")
+
+            if t != time_value or h is None or p is None or exp is None:
+                continue
+
+            d1_str = (row.get("avg_dist_pillar_barycenters") or "").strip()
+            d2_str = (row.get("avg_dist_inter_pillars") or "").strip()
+            if not d1_str or not d2_str:
+                continue
+
+            try:
+                d1 = float(d1_str)
+                d2 = float(d2_str)
+            except ValueError:
+                continue
+
+            diff = d1 - d2
+            key = (t, h, p)
+            cond_height[key] = h
+            tmp.setdefault(key, {}).setdefault(exp, []).append(diff)
+
+        if not tmp:
+            return [], [], {}
+
+        # Sort conditions by (height_group, pitch) like before
+        cond_keys_sorted = sorted(
+            tmp.keys(),
+            key=lambda key: (_height_group(key[1]), key[2]),
         )
 
-        diffs = []
-        labels = []  # "h=..., p=..."
-        heights = []  # raw pillar_height string
-        for (t, h, p), pairs in subset:
-            data = np.array(pairs, dtype=float)
-            d = data[:, 0] - data[:, 1]
-            label = f"h={h}, p={p}"
+        condition_labels: List[str] = []
+        condition_heights: List[str] = []
+        cond_to_exp_to_diffs: Dict[str, Dict[str, List[float]]] = {}
 
-            diffs.extend(d.tolist())
-            labels.extend([label] * len(d))
-            heights.extend([h] * len(d))
+        for t, h, p in cond_keys_sorted:
+            label = f"{h}\n{p}"
+            exp_to_diffs = tmp[(t, h, p)]
 
-        return diffs, labels, heights
+            # Assert all three experiments are present and no others
+            assert set(exp_to_diffs.keys()) == {"REP1", "REP2", "REP3"}, (
+                f"Condition (time={t}, h={h}, p={p}) does not have exactly REP1, "
+                f"REP2, REP3: found {sorted(exp_to_diffs.keys())}"
+            )
 
-    diffs_6h, labels_6h, heights_6h = _collect_for_time("6h")
-    diffs_24h, labels_24h, heights_24h = _collect_for_time("24h")
+            condition_labels.append(label)
+            condition_heights.append(h)
+            cond_to_exp_to_diffs[label] = exp_to_diffs
+
+        return condition_labels, condition_heights, cond_to_exp_to_diffs
 
     # Determine horizontal size based on max number of conditions
-    n_conditions_6h = len(set(labels_6h)) if labels_6h else 0
-    n_conditions_24h = len(set(labels_24h)) if labels_24h else 0
+    cond_labels_6h, cond_heights_6h, cond2exp2diffs_6h = _collect_for_time_with_reps("6h")
+    cond_labels_24h, cond_heights_24h, cond2exp2diffs_24h = _collect_for_time_with_reps("24h")
+
+    n_conditions_6h = len(cond_labels_6h)
+    n_conditions_24h = len(cond_labels_24h)
     max_conditions = max(n_conditions_6h, n_conditions_24h, 1)
 
     fig2, (ax_top, ax_bottom) = plt.subplots(
@@ -379,7 +429,7 @@ def compare_pillar_vs_interpillar_overview(
     )
 
     # Common y-limits and ticks (denser ticks)
-    y_min, y_max = -0.2, 1.8
+    y_min, y_max = -0.35, 2.3
     y_ticks = np.arange(y_min, y_max + 1e-6, 0.2)
 
     def _build_palette(labels, heights, time_label: str):
@@ -423,7 +473,7 @@ def compare_pillar_vs_interpillar_overview(
             }
 
         # Assign colors to each label
-        label_to_color: Dict[str, Any] = {}
+        label_to_color = {}
         for hg, labels_in_group in height_group_to_labels.items():
             if not labels_in_group:
                 continue
@@ -437,58 +487,95 @@ def compare_pillar_vs_interpillar_overview(
         palette = [label_to_color[lbl] for lbl in unique_labels]
         return palette, unique_labels
 
-    # Top: 6h
-    if diffs_6h:
-        palette_6h, order_6h = _build_palette(labels_6h, heights_6h, "6h")
+    def _plot_panel(
+        ax,
+        time_label: str,
+        cond_labels: List[str],
+        cond_heights: List[str],
+        cond2exp2diffs: Dict[str, Dict[str, List[float]]],
+    ):
+        if not cond_labels:
+            ax.set_visible(False)
+            return
 
-        with warnings.catch_warnings():
-            warnings.filterwarnings(
-                "ignore",
-                category=FutureWarning,
-            )
-            sns.boxplot(
-                x=labels_6h,
-                y=diffs_6h,
-                ax=ax_top,
-                order=order_6h,
-                palette=palette_6h,
-            )
-        ax_top.set_title("Differences (d_pillars - d_inter) – 6h")
-        ax_top.axhline(0.0, color="k", linestyle="--", linewidth=1)
-        ax_top.set_ylim(y_min, y_max)
-        ax_top.set_yticks(y_ticks)
-        ax_top.set_ylabel("d_pillars - d_inter")
-        ax_top.set_xlabel("")
-        ax_top.set_xticklabels(ax_top.get_xticklabels(), rotation=45, ha="right")
-    else:
-        ax_top.set_visible(False)
+        palette, ordered_labels = _build_palette(cond_labels, cond_heights, time_label)
+        label_to_color = dict(zip(ordered_labels, palette))
+
+        n_conditions = len(ordered_labels)
+        spacing = 0.8  # smaller -> triplets closer together
+        base_positions = np.arange(n_conditions) * spacing
+
+        # Box width and offsets for three experiments
+        width = 0.2
+        exps = ["REP1", "REP2", "REP3"]
+        offsets = [-width, 0.0, width]  # left, center, right relative to base
+
+        for i, label in enumerate(ordered_labels):
+            color = label_to_color.get(label, "gray")
+            exp_to_diffs = cond2exp2diffs[label]
+
+            for exp, offset in zip(exps, offsets):
+                diffs = exp_to_diffs[exp]
+                pos = base_positions[i] + offset
+
+                # One boxplot per (condition, experiment)
+                bp = ax.boxplot(
+                    diffs,
+                    positions=[pos],
+                    widths=width * 0.9,
+                    patch_artist=True,
+                    showfliers=False,
+                )
+
+                # Colored fill, black outlines
+                for patch in bp["boxes"]:
+                    patch.set(facecolor=color, edgecolor="black", alpha=0.8, linewidth=1.0)
+
+                # Whiskers and caps: black
+                for whisker in bp["whiskers"]:
+                    whisker.set(color="black", linewidth=1.0)
+                for cap in bp["caps"]:
+                    cap.set(color="black", linewidth=1.0)
+
+                # Median line: black
+                for median in bp["medians"]:
+                    median.set(color="black", linewidth=1.2)
+
+        ax.axhline(0.0, color="k", linestyle="--", linewidth=1)
+        ax.set_ylim(y_min, y_max)
+        ax.set_yticks(y_ticks)
+        ax.yaxis.grid(True, which="major", linestyle="--", color="0.5")
+        ax.set_axisbelow(True)  # ensure grid is behind the boxplots
+
+        ax.set_ylabel("d_pillars - d_inter")
+
+        if time_label == "6h":
+            ax.set_title("Differences (d_pillars - d_inter) – 6h")
+            ax.set_xticklabels([])
+            ax.set_xlabel("")
+        else:
+            ax.set_title("Differences (d_pillars - d_inter) – 24h")
+            ax.set_xticks(base_positions)
+            ax.set_xticklabels(ordered_labels, rotation=0)
+            ax.set_xlabel("Condition (height, pitch)")
+
+    # Top: 6h
+    _plot_panel(
+        ax_top,
+        "6h",
+        cond_labels_6h,
+        cond_heights_6h,
+        cond2exp2diffs_6h,
+    )
 
     # Bottom: 24h
-    if diffs_24h:
-        palette_24h, order_24h = _build_palette(labels_24h, heights_24h, "24h")
-
-        with warnings.catch_warnings():
-            warnings.filterwarnings(
-                "ignore",
-                category=FutureWarning,
-            )
-            sns.boxplot(
-                x=labels_24h,
-                y=diffs_24h,
-                ax=ax_bottom,
-                order=order_24h,
-                palette=palette_24h,
-            )
-
-        ax_bottom.set_title("Differences (d_pillars - d_inter) – 24h")
-        ax_bottom.axhline(0.0, color="k", linestyle="--", linewidth=1)
-        ax_bottom.set_ylim(y_min, y_max)
-        ax_bottom.set_yticks(y_ticks)
-        ax_bottom.set_ylabel("d_pillars - d_inter")
-        ax_bottom.set_xlabel("condition (height, pitch)")
-        ax_bottom.set_xticklabels(ax_bottom.get_xticklabels(), rotation=45, ha="right")
-    else:
-        ax_bottom.set_visible(False)
+    _plot_panel(
+        ax_bottom,
+        "24h",
+        cond_labels_24h,
+        cond_heights_24h,
+        cond2exp2diffs_24h,
+    )
 
     fig2.tight_layout()
 

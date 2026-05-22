@@ -345,6 +345,7 @@ def plot_mean_projections_standard(
         )
         fig.tight_layout()
 
+    fig.savefig(out_path, dpi=200)
     plt.close(fig)
 
     if debug:
