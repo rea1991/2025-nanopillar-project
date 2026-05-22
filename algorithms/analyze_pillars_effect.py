@@ -1,5 +1,6 @@
 import argparse
 import csv
+import math
 import os
 import re
 import sys
@@ -9,7 +10,7 @@ THIS_DIR = os.path.dirname(__file__)
 BASE_DIR = os.path.abspath(os.path.join(THIS_DIR, ".."))
 sys.path.append(BASE_DIR)
 
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from utils import analysis, plot_projections
 
@@ -20,9 +21,15 @@ def parse_cli() -> argparse.Namespace:
     )
 
     parser.add_argument(
-        "csv_path",
+        "distances_summary",
         type=Path,
         help="Path to distances_summary.csv produced by run_project_from_csv.py.",
+    )
+
+    parser.add_argument(
+        "classification",
+        type=Path,
+        help="Path to classification.csv produced by run_quantify_from_csv.py.",
     )
 
     parser.add_argument(
@@ -155,6 +162,50 @@ def load_distances_csv(csv_path: Path) -> List[Dict[str, Optional[str]]]:
     return rows
 
 
+def load_summary_csv(summary_path: Path) -> Dict[str, Dict[str, Any]]:
+    """
+    Load all_distances_summary.csv and return a mapping:
+        mesh_path (string) -> {"PPR": float | None, "classification": int | None}
+    """
+    mapping: Dict[str, Dict[str, Any]] = {}
+
+    with summary_path.open(newline="") as f:
+        reader = csv.DictReader(f, delimiter=";")
+        # Expect columns: "mesh_path", "PPR", "classification"
+        for row in reader:
+            mesh_path = row.get("mesh_path")
+            if not mesh_path:
+                continue
+
+            # Handle PPR (float, possibly NaN)
+            ppr_raw = row.get("PPR", "")
+            ppr: float | None
+            try:
+                ppr_val = float(ppr_raw)
+                ppr = None if math.isnan(ppr_val) else ppr_val
+            except (TypeError, ValueError):
+                ppr = None
+
+            # Handle classification (int 0/1, possibly NaN)
+            cls_raw = row.get("classification", "")
+            classification: int | None
+            try:
+                cls_val = float(cls_raw)
+                if math.isnan(cls_val):
+                    classification = None
+                else:
+                    classification = int(cls_val)
+            except (TypeError, ValueError):
+                classification = None
+
+            mapping[mesh_path] = {
+                "PPR": ppr,
+                "classification": classification,
+            }
+
+    return mapping
+
+
 def augment_with_metadata(rows: List[Dict[str, Optional[str]]]) -> List[Dict[str, Optional[str]]]:
     """
     For each row, parse the pillar_path and add metadata columns:
@@ -217,6 +268,7 @@ def add_projection_paths(
 
         pillar_path_str = row.get("pillar_path")
         nucleus_number = row.get("nucleus_number")
+        rep_number = row.get("experiment")
 
         around_path = None
         away_path = None
@@ -225,7 +277,7 @@ def add_projection_paths(
             p = Path(pillar_path_str)
             group_name = p.stem.split("_nuc")[0]
 
-            proj_dir = base_dir / group_name / nucleus_number
+            proj_dir = base_dir / rep_number / group_name / nucleus_number
             around = proj_dir / "mean_of_projs_around_pillars.npy"
             away = proj_dir / "mean_of_projs_away_pillars.npy"
 
@@ -247,24 +299,60 @@ def add_projection_paths(
     return out
 
 
+def augment_with_summary(
+    rows: List[Dict[str, Any]],
+    summary_mapping: Dict[str, Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """
+    For each row (dict) with key 'mesh_path', attach:
+        row["PPR"] and row["classification"]
+    if present in summary_mapping. If not present or NaN, set to None.
+    """
+    for r in rows:
+        mesh_path = r.get("mesh_path")
+        summary = summary_mapping.get(mesh_path)
+        if summary is not None:
+            r["PPR"] = summary["PPR"]
+            r["classification"] = summary["classification"]
+        else:
+            # Ensure keys exist, even if missing in CSV
+            r.setdefault("PPR", None)
+            r.setdefault("classification", None)
+
+    return rows
+
+
 def main() -> None:
     args = parse_cli()
 
-    csv_path: Path = args.csv_path
-    print(f"\nLoading distances from: {csv_path}")
+    csv_path_distances_summary: Path = args.distances_summary
+    print(f"\nLoading distances from: {csv_path_distances_summary}")
 
     try:
-        raw_rows = load_distances_csv(csv_path)
+        raw_rows = load_distances_csv(csv_path_distances_summary)
     except (FileNotFoundError, ValueError) as e:
         print(f"Error: {e}")
         return
-
-    print(f"\nLoaded {len(raw_rows)} entries from {csv_path}.")
+    print(f"Loaded {len(raw_rows)} entries from {csv_path_distances_summary}.")
 
     # Augment with metadata from pillar_path
     rows_with_meta = augment_with_metadata(raw_rows)
-    base_dir = csv_path.parent
+    base_dir = csv_path_distances_summary.parent
     rows_with_meta_and_paths = add_projection_paths(rows_with_meta, base_dir, debug=args.debug)
+
+    # Load PPRs and classification values
+    csv_path_classification: Path = args.classification
+    print(f"\nLoading summary data from: {csv_path_classification}")
+    summary_mapping = load_summary_csv(csv_path_classification)
+    rows_with_meta_and_paths = augment_with_summary(rows_with_meta_and_paths, summary_mapping)
+
+    # Keep only rows with classification == 1
+    before = len(rows_with_meta_and_paths)
+    rows_with_meta_and_paths = [
+        r for r in rows_with_meta_and_paths if r.get("classification") is not None and int(r["classification"]) == 1
+    ]
+    after = len(rows_with_meta_and_paths)
+    print(f"Filtered rows by classification==1: kept {after} of {before}")
 
     # Quick overview of counts
     n_with_both = sum(
@@ -284,6 +372,7 @@ def main() -> None:
         and not (r.get("avg_dist_inter_pillars") or "").strip()
     )
 
+    print("\nSummary:")
     print(f"*) Entries with both distances: {n_with_both}")
     print(f"*) Entries with only pillar distance: {n_with_pillar_only}")
     print(f"*) Entries with no distances: {n_with_none}")
@@ -291,6 +380,7 @@ def main() -> None:
     # Plots
     print("\n=== Plotting mean projections... ===")
     for plot_mode in ["meshlab", "auto_range", "fixed_by_height", "standardize"]:
+        print(f"Plotting with plot_mode={plot_mode}...")
         plot_projections.plot_mean_projections(
             rows_with_meta_and_paths,
             out_dir=args.out_dir / "mean_projection_plots",
