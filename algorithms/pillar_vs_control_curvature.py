@@ -177,10 +177,10 @@ def plot_meshlab_projection(
         # Build full-range colormap
         cmap_points = []
         cmap_points.append((0.0, (1.0, 0.0, 0.0, 1.0)))  # solid red bottom
-        cmap_points.append((pos_minq, (1.0, 0.0, 0.0, 1.0)))  # red at the lower cutoff
+        # cmap_points.append((pos_minq, (1.0, 0.0, 0.0, 1.0)))  # red at the lower cutoff
         for x, c in zip(pos_knots, colors_knots):
             cmap_points.append((x, c))
-        cmap_points.append((pos_maxq, (0.0, 0.0, 1.0, 1.0)))  # blue at the upper cutoff
+        # cmap_points.append((pos_maxq, (0.0, 0.0, 1.0, 1.0)))  # blue at the upper cutoff
         cmap_points.append((1.0, (0.0, 0.0, 1.0, 1.0)))  # solid blue top
         cmap = LinearSegmentedColormap.from_list("meshlab_full", cmap_points)
         norm = Normalize(vmin=data_min, vmax=data_max)
@@ -777,6 +777,13 @@ def main() -> None:
             curv_path=curv_path,
             pillar_coords_path=pillar_coords_path,
             out_dir=out_dir,
+            roi_length=3.0,
+            roi_height=3.0,
+            npix_x=200,
+            npix_y=200,
+            plo=10.0,
+            phi=90.0,
+            cmap_full_data_range=True,
             target_curvature=args.curv_type,
             debug=args.debug,
         )
