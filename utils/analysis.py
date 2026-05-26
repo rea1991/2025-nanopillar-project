@@ -215,8 +215,8 @@ def compare_pillar_vs_interpillar_overview(
          plot of pillar vs. interpillar distances for one condition.
 
       2) Figure with two stacked axes:
-         - Top: boxplots of (d_pillars - d_inter) for all 6h conditions.
-         - Bottom: boxplots of (d_pillars - d_inter) for all 24h conditions.
+         - Top: boxplots of d_pillars for all 6h conditions.
+         - Bottom: boxplots of d_pillars for all 24h conditions.
 
          Colors:
          - 6h, 1000 nm  -> shades of red
@@ -328,7 +328,7 @@ def compare_pillar_vs_interpillar_overview(
     print(f"Saved overview paired plot to: {out_path1}")
 
     # ---------------------------------------------------------------------
-    # 2) Two stacked axes: boxplots of differences for 6h (top) and 24h (bottom)
+    # 2) Two stacked axes: boxplots of d_pillars for 6h (top) and 24h (bottom)
     #    with color coding by (time, height), and three boxes per condition
     #    (REP1, REP2, REP3) side-by-side.
     # ---------------------------------------------------------------------
@@ -350,11 +350,11 @@ def compare_pillar_vs_interpillar_overview(
         For a given time ('6h' or '24h'), collect:
           - condition_labels: list of 'h=..., p=...' in plotting order,
           - condition_heights: same length list of raw pillar_height strings,
-          - cond_to_exp_to_diffs: dict[label][experiment] -> list of diffs.
+          - cond_to_exp_to_vals: dict[label][experiment] -> list of d_pillars.
 
         Assumes every (time, h, p) has all three experiments REP1, REP2, REP3.
         """
-        # (time, h, p) -> {exp -> list[diff]}
+        # (time, h, p) -> {exp -> list[d_pillars]}
         tmp: Dict[Tuple[str, str, str], Dict[str, List[float]]] = {}
         # Also keep height for each condition
         cond_height: Dict[Tuple[str, str, str], str] = {}
@@ -379,10 +379,11 @@ def compare_pillar_vs_interpillar_overview(
             except ValueError:
                 continue
 
-            diff = d1 - d2
+            # We now store only d_pillars (d1)
+            val = d1
             key = (t, h, p)
             cond_height[key] = h
-            tmp.setdefault(key, {}).setdefault(exp, []).append(diff)
+            tmp.setdefault(key, {}).setdefault(exp, []).append(val)
 
         if not tmp:
             return [], [], {}
@@ -395,27 +396,27 @@ def compare_pillar_vs_interpillar_overview(
 
         condition_labels: List[str] = []
         condition_heights: List[str] = []
-        cond_to_exp_to_diffs: Dict[str, Dict[str, List[float]]] = {}
+        cond_to_exp_to_vals: Dict[str, Dict[str, List[float]]] = {}
 
         for t, h, p in cond_keys_sorted:
             label = f"{h}\n{p}"
-            exp_to_diffs = tmp[(t, h, p)]
+            exp_to_vals = tmp[(t, h, p)]
 
             # Assert all three experiments are present and no others
-            assert set(exp_to_diffs.keys()) == {"REP1", "REP2", "REP3"}, (
+            assert set(exp_to_vals.keys()) == {"REP1", "REP2", "REP3"}, (
                 f"Condition (time={t}, h={h}, p={p}) does not have exactly REP1, "
-                f"REP2, REP3: found {sorted(exp_to_diffs.keys())}"
+                f"REP2, REP3: found {sorted(exp_to_vals.keys())}"
             )
 
             condition_labels.append(label)
             condition_heights.append(h)
-            cond_to_exp_to_diffs[label] = exp_to_diffs
+            cond_to_exp_to_vals[label] = exp_to_vals
 
-        return condition_labels, condition_heights, cond_to_exp_to_diffs
+        return condition_labels, condition_heights, cond_to_exp_to_vals
 
     # Determine horizontal size based on max number of conditions
-    cond_labels_6h, cond_heights_6h, cond2exp2diffs_6h = _collect_for_time_with_reps("6h")
-    cond_labels_24h, cond_heights_24h, cond2exp2diffs_24h = _collect_for_time_with_reps("24h")
+    cond_labels_6h, cond_heights_6h, cond2exp2vals_6h = _collect_for_time_with_reps("6h")
+    cond_labels_24h, cond_heights_24h, cond2exp2vals_24h = _collect_for_time_with_reps("24h")
 
     n_conditions_6h = len(cond_labels_6h)
     n_conditions_24h = len(cond_labels_24h)
@@ -428,8 +429,8 @@ def compare_pillar_vs_interpillar_overview(
         sharey=True,
     )
 
-    # Common y-limits and ticks (denser ticks)
-    y_min, y_max = -0.35, 2.3
+    # Common y-limits and ticks for d_pillars
+    y_min, y_max = 0.0, 2.5
     y_ticks = np.arange(y_min, y_max + 1e-6, 0.2)
 
     def _build_palette(labels, heights, time_label: str):
@@ -492,7 +493,7 @@ def compare_pillar_vs_interpillar_overview(
         time_label: str,
         cond_labels: List[str],
         cond_heights: List[str],
-        cond2exp2diffs: Dict[str, Dict[str, List[float]]],
+        cond2exp2vals: Dict[str, Dict[str, List[float]]],
     ):
         if not cond_labels:
             ax.set_visible(False)
@@ -512,15 +513,15 @@ def compare_pillar_vs_interpillar_overview(
 
         for i, label in enumerate(ordered_labels):
             color = label_to_color.get(label, "gray")
-            exp_to_diffs = cond2exp2diffs[label]
+            exp_to_vals = cond2exp2vals[label]
 
             for exp, offset in zip(exps, offsets):
-                diffs = exp_to_diffs[exp]
+                vals = exp_to_vals[exp]
                 pos = base_positions[i] + offset
 
                 # One boxplot per (condition, experiment)
                 bp = ax.boxplot(
-                    diffs,
+                    vals,
                     positions=[pos],
                     widths=width * 0.9,
                     patch_artist=True,
@@ -541,20 +542,19 @@ def compare_pillar_vs_interpillar_overview(
                 for median in bp["medians"]:
                     median.set(color="black", linewidth=1.2)
 
-        ax.axhline(0.0, color="k", linestyle="--", linewidth=1)
         ax.set_ylim(y_min, y_max)
         ax.set_yticks(y_ticks)
         ax.yaxis.grid(True, which="major", linestyle="--", color="0.5")
         ax.set_axisbelow(True)  # ensure grid is behind the boxplots
 
-        ax.set_ylabel("d_pillars - d_inter")
+        ax.set_ylabel("d_pillars")
 
         if time_label == "6h":
-            ax.set_title("Differences (d_pillars - d_inter) – 6h")
+            ax.set_title("Pillar distances – 6h")
             ax.set_xticklabels([])
             ax.set_xlabel("")
         else:
-            ax.set_title("Differences (d_pillars - d_inter) – 24h")
+            ax.set_title("Pillar distances – 24h")
             ax.set_xticks(base_positions)
             ax.set_xticklabels(ordered_labels, rotation=0)
             ax.set_xlabel("Condition (height, pitch)")
@@ -565,7 +565,7 @@ def compare_pillar_vs_interpillar_overview(
         "6h",
         cond_labels_6h,
         cond_heights_6h,
-        cond2exp2diffs_6h,
+        cond2exp2vals_6h,
     )
 
     # Bottom: 24h
@@ -574,17 +574,17 @@ def compare_pillar_vs_interpillar_overview(
         "24h",
         cond_labels_24h,
         cond_heights_24h,
-        cond2exp2diffs_24h,
+        cond2exp2vals_24h,
     )
 
     fig2.tight_layout()
 
-    fname2 = "overview_boxplots_diffs_6h_24h.svg"
+    fname2 = "overview_boxplots_pillars_6h_24h.svg"
     out_path2 = out_dir / fname2
     fig2.savefig(out_path2, dpi=200)
     plt.close(fig2)
 
-    print(f"Saved overview boxplots of differences (6h / 24h) to: {out_path2}")
+    print(f"Saved overview boxplots of pillar distances (6h / 24h) to: {out_path2}")
 
 
 def center_image_by_extremum_abs(img: np.ndarray) -> np.ndarray:
@@ -613,13 +613,13 @@ import statsmodels.api as sm
 import statsmodels.formula.api as smf
 
 
-def test_effects_on_diffs(
+def testing_indentation_depths(
     rows: List[Dict[str, Optional[str]]],
     out_dir: Path,
     alpha: float = 0.05,
 ) -> None:
     """
-    Test whether the difference d = d_pillars - d_inter depends on:
+    Test whether the pillar distance d_pillars depends on:
         - time,
         - pillar_height,
         - pitch,
@@ -635,25 +635,18 @@ def test_effects_on_diffs(
         t = row.get("time")
         h = row.get("pillar_height")
         p = row.get("pitch")
-
-        d1_str = (row.get("avg_dist_pillar_barycenters") or "").strip()
-        d2_str = (row.get("avg_dist_inter_pillars") or "").strip()
-
         if not t or not h or not p:
             continue
-        if not d1_str or not d2_str:
-            continue
 
+        d1_str = (row.get("avg_dist_pillar_barycenters") or "").strip()
         try:
-            d1 = float(d1_str)
-            d2 = float(d2_str)
+            d1 = float(d1_str)  # d_pillars
         except ValueError:
             continue
 
-        d = d1 - d2
         data_records.append(
             {
-                "d": d,
+                "d_pillars": d1,
                 "time": str(t),
                 "height": str(h),
                 "pitch": str(p),
@@ -661,35 +654,34 @@ def test_effects_on_diffs(
         )
 
     if not data_records:
-        print("No valid rows with both distances and metadata to analyze in ANOVA.")
+        print("No valid rows with distances and metadata to analyze in ANOVA.")
         return
 
     df = pd.DataFrame.from_records(data_records)
 
     # Drop any rows with NaN just in case
-    df = df.dropna(subset=["d", "time", "height", "pitch"])
+    df = df.dropna(subset=["d_pillars", "time", "height", "pitch"])
     if df.empty:
         print("All rows became NaN after cleaning; cannot run ANOVA.")
         return
 
-    print("\n=== Factorial analysis of d = d_pillars - d_inter ===")
+    print("\n=== Factorial analysis of d_pillars ===")
     print(f"Number of observations: {len(df)}")
 
     # Show basic description
-    desc = df["d"].describe()
-    print("\nSummary of d (all conditions):")
+    desc = df["d_pillars"].describe()
+    print("\nSummary of d_pillars (all conditions):")
     print(desc.to_string())
 
     # ---- Fit OLS model with categorical factors and all interactions ----
-    # Formula: d ~ C(time)*C(height)*C(pitch)
+    # Formula: d_pillars ~ C(time)*C(height)*C(pitch)
     try:
-        model = smf.ols("d ~ C(time) * C(height) * C(pitch)", data=df).fit()
+        model = smf.ols("d_pillars ~ C(time) * C(height) * C(pitch)", data=df).fit()
     except Exception as e:
         print(f"Error fitting OLS model: {e}")
         return
 
     # Type II ANOVA is common for balanced-ish factorial designs.
-    # You could switch to typ=3 if you need it.
     try:
         anova_table = sm.stats.anova_lm(model, typ=2)
     except Exception as e:
@@ -697,7 +689,7 @@ def test_effects_on_diffs(
         return
 
     # ---- Print ANOVA table ----
-    print("\nANOVA table (Type II) for d ~ C(time)*C(height)*C(pitch):")
+    print("\nANOVA table (Type II) for d_pillars ~ C(time)*C(height)*C(pitch):")
     print(anova_table.to_string())
 
     # Mark significant effects at the chosen alpha
@@ -716,7 +708,7 @@ def test_effects_on_diffs(
         print("\nWarning: ANOVA table does not contain column 'PR(>F)'.")
 
     # ---- Save ANOVA table to CSV ----
-    out_path = out_dir / "anova_time_height_pitch.csv"
+    out_path = out_dir / "anova_time_height_pitch_pillars.csv"
     try:
         anova_table.to_csv(out_path)
         print(f"\nSaved ANOVA table to: {out_path}")

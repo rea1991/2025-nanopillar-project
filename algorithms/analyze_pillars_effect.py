@@ -402,7 +402,7 @@ def main() -> None:
     )
 
     print("\n=== Statistical analysis: comparing pillar vs interpillar via hypothesis testing... ===")
-    analysis.test_effects_on_diffs(
+    analysis.testing_indentation_depths(
         rows_with_meta_and_paths,
         out_dir=args.out_dir / "compare_pillar_vs_interpillar_depths",
         alpha=0.05,
