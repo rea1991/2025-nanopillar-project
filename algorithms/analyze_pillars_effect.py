@@ -408,6 +408,12 @@ def main() -> None:
         alpha=0.05,
     )
 
+    analysis.testing_interpillar_depths(
+        rows_with_meta_and_paths,
+        out_dir=args.out_dir / "compare_pillar_vs_interpillar_depths",
+        alpha=0.05,
+    )
+
 
 if __name__ == "__main__":
     main()

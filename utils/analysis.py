@@ -223,8 +223,13 @@ def compare_pillar_vs_interpillar_overview(
          For each (height, pitch), the three REPs are shown side by side, and all boxes for that (height, pitch) share
          the same color (identical at 6h and 24h), defined via explicit hex codes.
 
+      3) overview_boxplots_pillar_vs_interpillar_pairs_6h_24h.svg
+         Two stacked panels (6h / 24h). For each (height, pitch), show a pair of boxplots: pillars vs. interpillars,
+         with all REPs merged. The pillar and interpillar boxes for a given (height, pitch) share the same color as in
+         plot 2).
+
       Legend:
-         In 2), each panel has a legend in the upper left listing the (height, pitch) conditions with their
+         In 2) and 3), each panel has a legend in the upper left listing the (height, pitch) conditions with their
          corresponding colors.
     """
 
@@ -331,7 +336,7 @@ def compare_pillar_vs_interpillar_overview(
 
     print(f"\nSaved overview paired plot to: {out_path1}")
 
-    # ---------- 2) boxplot overviews ----------
+    # ---------- 2) and 3) boxplot overviews ----------
 
     def _height_group(h: str) -> str:
         """
@@ -675,6 +680,214 @@ def compare_pillar_vs_interpillar_overview(
     else:
         print("No colors to save (no conditions found).")
 
+    # -------- 3) overview_boxplots_pillar_vs_interpillar_pairs_6h_24h.svg --------
+
+    def _collect_merged_pillars_and_inters(time_value: str):
+        """
+        Helper for Figure 3 (pillar vs. interpillar pairs, REPs merged).
+        For a given time ('6h' or '24h'), collect merged measurements per condition:
+
+          - condition_labels: list of 'height\\npitch' in plotting order,
+          - condition_heights: same-length list of raw pillar_height strings,
+          - condition_pitches: same-length list of raw pitch strings,
+          - cond_to_pillars: dict[label] -> list of d_pillars (all REPs merged),
+          - cond_to_inters:  dict[label] -> list of d_inter (all REPs merged).
+
+        All REPs for the same (time, height, pitch) are pooled into a single distribution per condition, separately
+        for pillar and interpillar distances.
+        """
+        tmp_pillars: Dict[Tuple[str, str, str], List[float]] = {}
+        tmp_inters: Dict[Tuple[str, str, str], List[float]] = {}
+
+        for row in rows:
+            t = row.get("time")
+            h = row.get("pillar_height")
+            p = row.get("pitch")
+
+            if t != time_value or h is None or p is None:
+                continue
+
+            d1_str = (row.get("avg_dist_pillar_barycenters") or "").strip()
+            d2_str = (row.get("avg_dist_inter_pillars") or "").strip()
+            if not d1_str or not d2_str:
+                continue
+
+            try:
+                d1 = float(d1_str)
+                d2 = float(d2_str)
+            except ValueError:
+                continue
+
+            key = (t, h, p)
+            tmp_pillars.setdefault(key, []).append(d1)
+            tmp_inters.setdefault(key, []).append(d2)
+
+        if not tmp_pillars:
+            return [], [], [], {}, {}
+
+        # Sort conditions by (height_group, pitch)
+        cond_keys_sorted = sorted(
+            tmp_pillars.keys(),
+            key=lambda key: (_height_group(key[1]), key[2]),
+        )
+
+        condition_labels: List[str] = []
+        condition_heights: List[str] = []
+        condition_pitches: List[str] = []
+        cond_to_pillars: Dict[str, List[float]] = {}
+        cond_to_inters: Dict[str, List[float]] = {}
+
+        for t, h, p in cond_keys_sorted:
+            label = f"{h}\n{p}"
+            condition_labels.append(label)
+            condition_heights.append(h)
+            condition_pitches.append(p)
+            cond_to_pillars[label] = tmp_pillars[(t, h, p)]
+            cond_to_inters[label] = tmp_inters[(t, h, p)]
+
+        return condition_labels, condition_heights, condition_pitches, cond_to_pillars, cond_to_inters
+
+    # --- Figure 3: pillar vs. interpillar boxplot pairs (REPs merged) ---
+    def _plot_panel_pairs(
+        ax,
+        time_label: str,
+        cond_labels: List[str],
+        cond_to_pillars: Dict[str, List[float]],
+        cond_to_inters: Dict[str, List[float]],
+        label_to_color_global: Dict[str, object],
+    ):
+        """
+        Plot paired boxplots (pillar vs. interpillar) with all REPs merged, for one time point (6h or 24h).
+        Colors are per (height, pitch) and shared with the pillar-only figure.
+        """
+        if not cond_labels:
+            ax.set_visible(False)
+            return
+
+        ordered_labels = list(dict.fromkeys(cond_labels))
+        label_to_color = label_to_color_global
+
+        n_conditions = len(ordered_labels)
+        spacing = 0.8
+        base_positions = np.arange(n_conditions) * spacing
+
+        width = 0.18
+        offset_pair = 0.09  # half-spacing within each condition
+
+        for i, label in enumerate(ordered_labels):
+            color = label_to_color.get(label, "gray")
+            vals_pillars = cond_to_pillars[label]
+            vals_inters = cond_to_inters[label]
+
+            pos_pillar = base_positions[i] - offset_pair
+            pos_inter = base_positions[i] + offset_pair
+
+            bp_pillar = ax.boxplot(
+                vals_pillars,
+                positions=[pos_pillar],
+                widths=width * 0.9,
+                patch_artist=True,
+                showfliers=False,
+            )
+            bp_inter = ax.boxplot(
+                vals_inters,
+                positions=[pos_inter],
+                widths=width * 0.9,
+                patch_artist=True,
+                showfliers=False,
+            )
+
+            for bp in (bp_pillar, bp_inter):
+                for patch in bp["boxes"]:
+                    patch.set(facecolor=color, edgecolor="black", alpha=0.8, linewidth=1.0)
+                for whisker in bp["whiskers"]:
+                    whisker.set(color="black", linewidth=1.0)
+                for cap in bp["caps"]:
+                    cap.set(color="black", linewidth=1.0)
+                for median in bp["medians"]:
+                    median.set(color="black", linewidth=1.2)
+
+        # Legend (height, pitch) for this panel
+        legend_handles = []
+        for label in ordered_labels:
+            color = label_to_color.get(label, "gray")
+            if "\n" in label:
+                h_str, p_str = label.split("\n", 1)
+                if h_str == "1000nm":
+                    h_str = "1.0um"
+                elif h_str == "1600nm":
+                    h_str = "1.6um"
+            else:
+                h_str, p_str = label, ""
+            legend_label = f"height={h_str}, pitch={p_str}"
+            legend_handles.append(Patch(facecolor=color, edgecolor="black", label=legend_label))
+
+        ax.legend(
+            handles=legend_handles,
+            loc="upper left",
+            fontsize=7,
+            frameon=True,
+        )
+
+        ax.set_ylim(y_min, y_max)
+        ax.set_yticks(y_ticks)
+        ax.yaxis.grid(True, which="major", linestyle="--", color="0.5")
+        ax.set_axisbelow(True)
+        ax.set_ylabel("distance")
+
+        if time_label == "6h":
+            ax.set_title("Pillar vs interpillar distances – 6h (REPs merged)")
+            ax.set_xticklabels([])
+            ax.set_xlabel("")
+        else:
+            ax.set_title("Pillar vs interpillar distances – 24h (REPs merged)")
+            ax.set_xticks(base_positions)
+            ax.set_xticklabels(ordered_labels, rotation=0)
+            ax.set_xlabel("Condition (height, pitch)")
+
+    cond_labels_6h_pairs, cond_heights_6h_pairs, cond_pitches_6h_pairs, cond2pillars_6h, cond2inters_6h = (
+        _collect_merged_pillars_and_inters("6h")
+    )
+    cond_labels_24h_pairs, cond_heights_24h_pairs, cond_pitches_24h_pairs, cond2pillars_24h, cond2inters_24h = (
+        _collect_merged_pillars_and_inters("24h")
+    )
+
+    n_conditions_6h_pairs = len(cond_labels_6h_pairs)
+    n_conditions_24h_pairs = len(cond_labels_24h_pairs)
+    max_conditions_pairs = max(n_conditions_6h_pairs, n_conditions_24h_pairs, 1)
+
+    fig_pairs, (ax_top_pairs, ax_bottom_pairs) = plt.subplots(
+        2,
+        1,
+        figsize=(max(8, 0.8 * max_conditions_pairs), 8),
+        sharey=True,
+    )
+
+    _plot_panel_pairs(
+        ax_top_pairs,
+        "6h",
+        cond_labels_6h_pairs,
+        cond2pillars_6h,
+        cond2inters_6h,
+        label_to_color_global,
+    )
+    _plot_panel_pairs(
+        ax_bottom_pairs,
+        "24h",
+        cond_labels_24h_pairs,
+        cond2pillars_24h,
+        cond2inters_24h,
+        label_to_color_global,
+    )
+
+    fig_pairs.tight_layout()
+    fname_pairs = "overview_boxplots_pillar_vs_interpillar_pairs_6h_24h.svg"
+    out_path_pairs = out_dir / fname_pairs
+    fig_pairs.savefig(out_path_pairs, dpi=200)
+    plt.close(fig_pairs)
+
+    print(f"\nSaved overview boxplots (pillar vs interpillar pairs, REPs merged, 6h / 24h) to: {out_path_pairs}")
+
 
 def center_image_by_extremum_abs(img: np.ndarray) -> np.ndarray:
     """
@@ -840,3 +1053,144 @@ def testing_indentation_depths(
         print(f"\nSaved ANOVA table to: {out_path}")
     except Exception as e:
         print(f"Error saving ANOVA CSV to {out_path}: {e}")
+
+
+def testing_interpillar_depths(
+    rows: List[Dict[str, Optional[str]]],
+    out_dir: Path,
+    alpha: float = 0.05,
+) -> None:
+    """
+    Test whether the interpillar distance d_inter depends on:
+        - time,
+        - pillar_height,
+        - pitch,
+    including all interactions, via an OLS model with categorical factors and ANOVA.
+
+    Prints the ANOVA table to stdout, saves it as CSV, and writes a LaTeX table.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # ---- Build DataFrame with one row per valid measurement ----
+    data_records = []
+    for row in rows:
+        t = row.get("time")
+        h = row.get("pillar_height")
+        p = row.get("pitch")
+        if not t or not h or not p:
+            continue
+
+        d2_str = (row.get("avg_dist_inter_pillars") or "").strip()
+        try:
+            d2 = float(d2_str)  # d_inter
+        except ValueError:
+            continue
+
+        data_records.append(
+            {
+                "d_inter": d2,
+                "time": str(t),
+                "height": str(h),
+                "pitch": str(p),
+            }
+        )
+
+    if not data_records:
+        print("No valid rows with interpillar distances and metadata to analyze in ANOVA.")
+        return
+
+    df = pd.DataFrame.from_records(data_records)
+
+    # Drop any rows with NaN just in case
+    df = df.dropna(subset=["d_inter", "time", "height", "pitch"])
+    if df.empty:
+        print("All rows became NaN after cleaning; cannot run ANOVA (interpillar).")
+        return
+
+    print("\n=== Factorial analysis of d_inter (interpillar distances) ===")
+    print(f"Number of observations: {len(df)}")
+
+    # Show basic description
+    desc = df["d_inter"].describe()
+    print("\nSummary of d_inter (all conditions):")
+    print(desc.to_string())
+
+    # ---- Fit OLS model with categorical factors and all interactions ----
+    # Formula: d_inter ~ C(time)*C(height)*C(pitch)
+    try:
+        model = smf.ols("d_inter ~ C(time) * C(height) * C(pitch)", data=df).fit()
+    except Exception as e:
+        print(f"Error fitting OLS model for d_inter: {e}")
+        return
+
+    # Type II ANOVA
+    try:
+        anova_table = sm.stats.anova_lm(model, typ=2)
+    except Exception as e:
+        print(f"Error computing ANOVA table for d_inter: {e}")
+        return
+
+    # ---- Print ANOVA table ----
+    print("\nANOVA table (Type II) for d_inter ~ C(time)*C(height)*C(pitch):")
+    print(anova_table.to_string())
+
+    # Mark significant effects at the chosen alpha
+    if "PR(>F)" in anova_table.columns:
+        sig_mask = anova_table["PR(>F)"] < alpha
+        significant_effects = anova_table.index[sig_mask].tolist()
+
+        if significant_effects:
+            print(f"\nEffects on d_inter significant at alpha = {alpha:.3f}:")
+            for eff in significant_effects:
+                p_val = anova_table.loc[eff, "PR(>F)"]
+                print(f"  {eff}: p = {p_val:.4g}")
+        else:
+            print(f"\nNo effects on d_inter significant at alpha = {alpha:.3f}.")
+    else:
+        print("\nWarning: ANOVA table for d_inter does not contain column 'PR(>F)'.")
+
+    # ---- Prepare a cleaner version for LaTeX (xtable-like) ----
+    table_for_latex = anova_table.copy()
+
+    col_rename = {}
+    if "sum_sq" in table_for_latex.columns:
+        col_rename["sum_sq"] = "Sum Sq"
+    if "df" in table_for_latex.columns:
+        col_rename["df"] = "Df"
+    if "F" in table_for_latex.columns:
+        col_rename["F"] = "F value"
+    if "PR(>F)" in table_for_latex.columns:
+        col_rename["PR(>F)"] = "Pr(>F)"
+
+    table_for_latex = table_for_latex.rename(columns=col_rename)
+
+    for col in table_for_latex.columns:
+        if np.issubdtype(table_for_latex[col].dtype, np.number):
+            table_for_latex[col] = table_for_latex[col].astype(float).round(4)
+
+    caption = (
+        "ANOVA table for interpillar distance "
+        "$d_{\\text{inter}} \\sim "
+        "C(\\text{time}) * C(\\text{height}) * C(\\text{pitch})$"
+    )
+
+    latex_str = table_for_latex.to_latex(
+        index=True,
+        float_format="%.4f",
+        caption=caption,
+        label="tab:anova_interpillars",
+        escape=False,
+        column_format=None,
+    )
+
+    latex_path = out_dir / "anova_interpillars_xtable_style.tex"
+    latex_path.write_text(latex_str)
+    print(f"\nSaved LaTeX (xtable-style) ANOVA table for d_inter to: {latex_path}")
+
+    # ---- Save ANOVA table to CSV ----
+    out_path = out_dir / "anova_time_height_pitch_interpillars.csv"
+    try:
+        anova_table.to_csv(out_path)
+        print(f"\nSaved ANOVA table for d_inter to: {out_path}")
+    except Exception as e:
+        print(f"Error saving ANOVA CSV for d_inter to {out_path}: {e}")
