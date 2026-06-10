@@ -156,7 +156,6 @@ def load_distances_csv(csv_path: Path) -> List[Dict[str, Optional[str]]]:
             )
 
         for row in reader:
-            # row is already a dict mapping column name -> string
             rows.append(row)
 
     return rows
@@ -326,6 +325,7 @@ def main() -> None:
     args = parse_cli()
 
     csv_path_distances_summary: Path = args.distances_summary
+    print("\n=== Data loading... ===")
     print(f"\nLoading distances from: {csv_path_distances_summary}")
 
     try:

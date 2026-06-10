@@ -1,11 +1,13 @@
 import re
-import warnings
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 import seaborn as sns
+import statsmodels.api as sm
+import statsmodels.formula.api as smf
 from scipy import stats
 from scipy.ndimage import shift
 
@@ -84,7 +86,6 @@ def compare_pillar_vs_interpillar_depths(
         print("No valid rows with both distances and metadata to analyze.")
         return
 
-    print("\n=== Paired analysis by (time, pillar_height, pitch) ===")
     for (t, h, p), pairs in sorted(groups.items()):
         data = np.array(pairs, dtype=float)
         d_pillars = data[:, 0]
@@ -211,24 +212,29 @@ def compare_pillar_vs_interpillar_overview(
     """
     Build overview plots over all (time, pillar_height, pitch) conditions:
 
-      1) Figure with multiple subplots, each showing ONLY the paired scatter/line
-         plot of pillar vs. interpillar distances for one condition.
+      1) overview_pillar_vs_interpillar.svg
+         Grid of subplots; each panel shows paired pillar vs. interpillar distances for one (time, height, pitch)
+         condition (lines + points).
 
-      2) Figure with two stacked axes:
-         - Top: boxplots of d_pillars for all 6h conditions.
-         - Bottom: boxplots of d_pillars for all 24h conditions.
+      2) overview_boxplots_pillars_6h_24h.svg
+         Two stacked panels:
+           - Top: boxplots of d_pillars for all 6h conditions (REP1–REP3).
+           - Bottom: boxplots of d_pillars for all 24h conditions.
+         For each (height, pitch), the three REPs are shown side by side, and all boxes for that (height, pitch) share
+         the same color (identical at 6h and 24h), defined via explicit hex codes.
 
-         Colors:
-         - 6h, 1000 nm  -> shades of red
-         - 6h, 1600 nm  -> shades of blue
-         - 24h, 1000 nm -> shades of green
-         - 24h, 1600 nm -> shades of purple
+      Legend:
+         In 2), each panel has a legend in the upper left listing the (height, pitch) conditions with their
+         corresponding colors.
     """
-    from matplotlib import cm
+
+    import matplotlib.colors as mcolors
+    from matplotlib.patches import Patch
 
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # ---------- Group data ----------
+    # ---------- 1) overview_pillar_vs_interpillar.svg ----------
+    # Group raw pillar/interpillar distances by (time, height, pitch)
     groups: Dict[Tuple[str, str, str], List[Tuple[float, float]]] = {}
 
     for row in rows:
@@ -256,13 +262,11 @@ def compare_pillar_vs_interpillar_overview(
         print("No valid rows with both distances and metadata to analyze.")
         return
 
-    # sort groups for stable ordering
+    # Sort groups for stable ordering
     sorted_items = sorted(groups.items())
     n_groups = len(sorted_items)
 
-    # ---------------------------------------------------------------------
-    # 1) Figure with multiple subplots: ONLY paired plots (pillars vs interpillars)
-    # ---------------------------------------------------------------------
+    # Grid: max 12 panels (3 x 4)
     max_panels = 12
     n_panels = min(n_groups, max_panels)
     n_rows, n_cols = 3, 4
@@ -325,18 +329,16 @@ def compare_pillar_vs_interpillar_overview(
     fig1.savefig(out_path1, dpi=200)
     plt.close(fig1)
 
-    print(f"Saved overview paired plot to: {out_path1}")
+    print(f"\nSaved overview paired plot to: {out_path1}")
 
-    # ---------------------------------------------------------------------
-    # 2) Two stacked axes: boxplots of d_pillars for 6h (top) and 24h (bottom)
-    #    with color coding by (time, height), and three boxes per condition
-    #    (REP1, REP2, REP3) side-by-side.
-    # ---------------------------------------------------------------------
+    # ---------- 2) boxplot overviews ----------
 
     def _height_group(h: str) -> str:
         """
-        Normalize pillar_height into '1000', '1600', or 'other'
+        Map pillar_height to a coarse group label:
+            '1000', '1600', or 'other',
         based on whether '1000' or '1600' appears in the string.
+        Used only for ordering conditions along the x-axis.
         """
         hs = str(h)
         if "1000" in hs:
@@ -345,19 +347,23 @@ def compare_pillar_vs_interpillar_overview(
             return "1600"
         return "other"
 
+    # ---------- 2) overview_boxplots_pillars_6h_24h.svg ----------
+    # -----pillar-only boxplots (d_pillars per REP, 6h / 24h)-----
     def _collect_for_time_with_reps(time_value: str):
         """
+        Helper for Figure 2 (pillar-only boxplots).
         For a given time ('6h' or '24h'), collect:
-          - condition_labels: list of 'h=..., p=...' in plotting order,
-          - condition_heights: same length list of raw pillar_height strings,
+
+          - condition_labels: list of 'height\\npitch' strings in plotting order,
+          - condition_heights: same-length list of raw pillar_height strings,
+          - condition_pitches: same-length list of raw pitch strings,
           - cond_to_exp_to_vals: dict[label][experiment] -> list of d_pillars.
 
-        Assumes every (time, h, p) has all three experiments REP1, REP2, REP3.
+        Each label corresponds to one (time, height, pitch), and within each condition we keep d_pillars split by
+        experiment (REP1, REP2, REP3).
         """
         # (time, h, p) -> {exp -> list[d_pillars]}
         tmp: Dict[Tuple[str, str, str], Dict[str, List[float]]] = {}
-        # Also keep height for each condition
-        cond_height: Dict[Tuple[str, str, str], str] = {}
 
         for row in rows:
             t = row.get("time")
@@ -369,26 +375,21 @@ def compare_pillar_vs_interpillar_overview(
                 continue
 
             d1_str = (row.get("avg_dist_pillar_barycenters") or "").strip()
-            d2_str = (row.get("avg_dist_inter_pillars") or "").strip()
-            if not d1_str or not d2_str:
+            if not d1_str:
                 continue
 
             try:
                 d1 = float(d1_str)
-                d2 = float(d2_str)
             except ValueError:
                 continue
 
-            # We now store only d_pillars (d1)
-            val = d1
             key = (t, h, p)
-            cond_height[key] = h
-            tmp.setdefault(key, {}).setdefault(exp, []).append(val)
+            tmp.setdefault(key, {}).setdefault(exp, []).append(d1)
 
         if not tmp:
-            return [], [], {}
+            return [], [], [], {}
 
-        # Sort conditions by (height_group, pitch) like before
+        # Sort conditions by (height_group, pitch)
         cond_keys_sorted = sorted(
             tmp.keys(),
             key=lambda key: (_height_group(key[1]), key[2]),
@@ -396,13 +397,14 @@ def compare_pillar_vs_interpillar_overview(
 
         condition_labels: List[str] = []
         condition_heights: List[str] = []
+        condition_pitches: List[str] = []
         cond_to_exp_to_vals: Dict[str, Dict[str, List[float]]] = {}
 
         for t, h, p in cond_keys_sorted:
             label = f"{h}\n{p}"
             exp_to_vals = tmp[(t, h, p)]
 
-            # Assert all three experiments are present and no others
+            # Expect exactly REP1, REP2, REP3
             assert set(exp_to_vals.keys()) == {"REP1", "REP2", "REP3"}, (
                 f"Condition (time={t}, h={h}, p={p}) does not have exactly REP1, "
                 f"REP2, REP3: found {sorted(exp_to_vals.keys())}"
@@ -410,14 +412,83 @@ def compare_pillar_vs_interpillar_overview(
 
             condition_labels.append(label)
             condition_heights.append(h)
+            condition_pitches.append(p)
             cond_to_exp_to_vals[label] = exp_to_vals
 
-        return condition_labels, condition_heights, cond_to_exp_to_vals
+        return condition_labels, condition_heights, condition_pitches, cond_to_exp_to_vals
 
-    # Determine horizontal size based on max number of conditions
-    cond_labels_6h, cond_heights_6h, cond2exp2vals_6h = _collect_for_time_with_reps("6h")
-    cond_labels_24h, cond_heights_24h, cond2exp2vals_24h = _collect_for_time_with_reps("24h")
+    def _build_palette(labels, heights, time_label: str):
+        """
+        Returns (palette, order) where:
+          - palette is a list of colors (one per unique label in x-axis order),
+          - order is the list of unique labels in that order.
 
+        Colors are assigned via explicit hex codes per (height, pitch) condition label. The `time_label` argument
+        is present for backward compatibility but not used.
+        """
+        if not labels:
+            return [], []
+
+        # Unique categories in the order they appear
+        unique_labels = list(dict.fromkeys(labels))
+
+        # Explicit hex colors per condition label.
+        # Keys must match exactly the labels f"{height}\\n{pitch}".
+        # hex_for_label = {
+        #     "1000nm\n2um": "#FDEDB7",
+        #     "1000nm\n3um": "#FADA70",
+        #     "1000nm\n4um": "#F8C828",
+        #     "1600nm\n2um": "#AAD4C9",
+        #     "1600nm\n3um": "#55A993",
+        #     "1600nm\n4um": "#007E5D",
+        # }
+        # hex_for_label = {
+        #     "1000nm\n2um": "#CEDDD8",
+        #     "1000nm\n3um": "#9DBCB2",
+        #     "1000nm\n4um": "#6C9A8B",
+        #     "1600nm\n2um": "#F7DDD9",
+        #     "1600nm\n3um": "#F0BBB3",
+        #     "1600nm\n4um": "#E8998D",
+        # }
+        # hex_for_label = {
+        #     "1000nm\n2um": "#FADAAA",
+        #     "1000nm\n3um": "#F6B456",
+        #     "1000nm\n4um": "#F18F01",
+        #     "1600nm\n2um": "#ABD8E2",
+        #     "1600nm\n3um": "#58B2C5",
+        #     "1600nm\n4um": "#048BA8",
+        # }
+        hex_for_label = {
+            "1000nm\n2um": "#FDCAAA",
+            "1000nm\n3um": "#FC9655",
+            "1000nm\n4um": "#FA6100",
+            "1600nm\n2um": "#B1CAFA",
+            "1600nm\n3um": "#6296F5",
+            "1600nm\n4um": "#1461F0",
+        }
+
+        # Fallback color if a label is missing (should not happen ideally)
+        default_hex = "#B0B0B0"
+
+        label_to_color = {}
+        for lbl in unique_labels:
+            hex_color = hex_for_label.get(lbl, default_hex)
+            label_to_color[lbl] = mcolors.to_rgba(hex_color)
+
+        palette = [label_to_color[lbl] for lbl in unique_labels]
+        return palette, unique_labels
+
+    # Collect per-REP pillar data for 6h and 24h
+    cond_labels_6h, cond_heights_6h, cond_pitches_6h, cond2exp2vals_6h = _collect_for_time_with_reps("6h")
+    cond_labels_24h, cond_heights_24h, cond_pitches_24h, cond2exp2vals_24h = _collect_for_time_with_reps("24h")
+
+    # Global color mapping: same color for same (height, pitch) at 6h and 24h
+    all_labels = cond_labels_6h + cond_labels_24h
+    all_heights = cond_heights_6h + cond_heights_24h
+    palette_all, ordered_labels_all = _build_palette(all_labels, all_heights, time_label="global")
+    label_to_color_global: Dict[str, object] = dict(zip(ordered_labels_all, palette_all))
+
+    # Figure size based on max number of conditions
     n_conditions_6h = len(cond_labels_6h)
     n_conditions_24h = len(cond_labels_24h)
     max_conditions = max(n_conditions_6h, n_conditions_24h, 1)
@@ -433,77 +504,39 @@ def compare_pillar_vs_interpillar_overview(
     y_min, y_max = 0.0, 2.5
     y_ticks = np.arange(y_min, y_max + 1e-6, 0.2)
 
-    def _build_palette(labels, heights, time_label: str):
-        """
-        Returns (palette, order) where:
-          - palette is a list of colors (one per unique label in x axis order),
-          - order is the list of unique labels in x axis order,
-        using different colormaps depending on (time, height_group).
-        """
-        if not labels:
-            return [], []
-
-        # Unique categories in the order they appear (seaborn uses this order by default)
-        unique_labels = list(dict.fromkeys(labels))
-
-        # Map each unique label to its height_group
-        label_to_height_group: Dict[str, str] = {}
-        for lbl, h in zip(labels, heights):
-            if lbl not in label_to_height_group:
-                label_to_height_group[lbl] = _height_group(h)
-
-        # Collect labels by height_group
-        height_groups_order = ["1000", "1600", "other"]
-        height_group_to_labels: Dict[str, List[str]] = {hg: [] for hg in height_groups_order}
-        for lbl in unique_labels:
-            hg = label_to_height_group[lbl]
-            height_group_to_labels.setdefault(hg, []).append(lbl)
-
-        # Choose base colormaps per group depending on time
-        if time_label == "6h":
-            cmap_for_height_group = {
-                "1000": cm.Reds,
-                "1600": cm.Blues,
-                "other": cm.Greys,
-            }
-        else:  # "24h"
-            cmap_for_height_group = {
-                "1000": cm.Greens,
-                "1600": cm.Purples,
-                "other": cm.Greys,
-            }
-
-        # Assign colors to each label
-        label_to_color = {}
-        for hg, labels_in_group in height_group_to_labels.items():
-            if not labels_in_group:
-                continue
-            cmap = cmap_for_height_group.get(hg, cm.Greys)
-            n = len(labels_in_group)
-            # Avoid extremes (very light/very dark): use [0.3, 0.8]
-            positions = np.linspace(0.3, 0.8, n)
-            for lbl, pos in zip(labels_in_group, positions):
-                label_to_color[lbl] = cmap(pos)
-
-        palette = [label_to_color[lbl] for lbl in unique_labels]
-        return palette, unique_labels
-
+    # --- Figure 2: pillar-only boxplots (per REP) ---
     def _plot_panel(
         ax,
         time_label: str,
         cond_labels: List[str],
         cond_heights: List[str],
+        cond_pitches: List[str],
         cond2exp2vals: Dict[str, Dict[str, List[float]]],
+        label_to_color_global: Dict[str, object],
     ):
+        """
+        Plot boxplots of d_pillars (split by REP) for one time point (6h or 24h).
+
+        Returns a list of dicts describing the color used for each condition, suitable for writing to CSV.
+        """
         if not cond_labels:
             ax.set_visible(False)
-            return
+            return []
 
-        palette, ordered_labels = _build_palette(cond_labels, cond_heights, time_label)
-        label_to_color = dict(zip(ordered_labels, palette))
+        # Use global mapping, but keep an ordered label list for plotting
+        ordered_labels = list(dict.fromkeys(cond_labels))
+        label_to_color = label_to_color_global
+
+        # Map from label -> (height, pitch)
+        label_to_height: Dict[str, str] = {}
+        label_to_pitch: Dict[str, str] = {}
+        for lbl, h, p in zip(cond_labels, cond_heights, cond_pitches):
+            if lbl not in label_to_height:
+                label_to_height[lbl] = h
+                label_to_pitch[lbl] = p
 
         n_conditions = len(ordered_labels)
-        spacing = 0.8  # smaller -> triplets closer together
+        spacing = 0.8
         base_positions = np.arange(n_conditions) * spacing
 
         # Box width and offsets for three experiments
@@ -511,15 +544,39 @@ def compare_pillar_vs_interpillar_overview(
         exps = ["REP1", "REP2", "REP3"]
         offsets = [-width, 0.0, width]  # left, center, right relative to base
 
+        color_rows: List[Dict[str, object]] = []
+
         for i, label in enumerate(ordered_labels):
             color = label_to_color.get(label, "gray")
             exp_to_vals = cond2exp2vals[label]
 
+            # Collect color info once per condition for CSV
+            if isinstance(color, (list, tuple, np.ndarray)) and len(color) >= 3:
+                r, g, b = color[:3]
+                a = color[3] if len(color) > 3 else 1.0
+            else:
+                r, g, b, a = mcolors.to_rgba(color)
+            color_hex = mcolors.to_hex((r, g, b, a), keep_alpha=True)
+
+            color_rows.append(
+                {
+                    "time": time_label,
+                    "height": label_to_height.get(label, ""),
+                    "pitch": label_to_pitch.get(label, ""),
+                    "label": label,
+                    "color_r": float(r),
+                    "color_g": float(g),
+                    "color_b": float(b),
+                    "color_a": float(a),
+                    "color_hex": color_hex,
+                }
+            )
+
+            # Plot the three boxplots for this condition
             for exp, offset in zip(exps, offsets):
                 vals = exp_to_vals[exp]
                 pos = base_positions[i] + offset
 
-                # One boxplot per (condition, experiment)
                 bp = ax.boxplot(
                     vals,
                     positions=[pos],
@@ -528,25 +585,41 @@ def compare_pillar_vs_interpillar_overview(
                     showfliers=False,
                 )
 
-                # Colored fill, black outlines
                 for patch in bp["boxes"]:
                     patch.set(facecolor=color, edgecolor="black", alpha=0.8, linewidth=1.0)
-
-                # Whiskers and caps: black
                 for whisker in bp["whiskers"]:
                     whisker.set(color="black", linewidth=1.0)
                 for cap in bp["caps"]:
                     cap.set(color="black", linewidth=1.0)
-
-                # Median line: black
                 for median in bp["medians"]:
                     median.set(color="black", linewidth=1.2)
+
+        # Legend (height, pitch) for this panel
+        legend_handles = []
+        for label in ordered_labels:
+            color = label_to_color.get(label, "gray")
+            if "\n" in label:
+                h_str, p_str = label.split("\n", 1)
+                if h_str == "1000nm":
+                    h_str = "1.0um"
+                elif h_str == "1600nm":
+                    h_str = "1.6um"
+            else:
+                h_str, p_str = label, ""
+            legend_label = f"height={h_str}, pitch={p_str}"
+            legend_handles.append(Patch(facecolor=color, edgecolor="black", label=legend_label))
+
+        ax.legend(
+            handles=legend_handles,
+            loc="upper left",
+            fontsize=7,
+            frameon=True,
+        )
 
         ax.set_ylim(y_min, y_max)
         ax.set_yticks(y_ticks)
         ax.yaxis.grid(True, which="major", linestyle="--", color="0.5")
-        ax.set_axisbelow(True)  # ensure grid is behind the boxplots
-
+        ax.set_axisbelow(True)
         ax.set_ylabel("d_pillars")
 
         if time_label == "6h":
@@ -559,22 +632,26 @@ def compare_pillar_vs_interpillar_overview(
             ax.set_xticklabels(ordered_labels, rotation=0)
             ax.set_xlabel("Condition (height, pitch)")
 
-    # Top: 6h
-    _plot_panel(
+        return color_rows
+
+    # Plot pillar-only boxplots (per REP) for 6h and 24h
+    color_rows_6h = _plot_panel(
         ax_top,
         "6h",
         cond_labels_6h,
         cond_heights_6h,
+        cond_pitches_6h,
         cond2exp2vals_6h,
+        label_to_color_global,
     )
-
-    # Bottom: 24h
-    _plot_panel(
+    color_rows_24h = _plot_panel(
         ax_bottom,
         "24h",
         cond_labels_24h,
         cond_heights_24h,
+        cond_pitches_24h,
         cond2exp2vals_24h,
+        label_to_color_global,
     )
 
     fig2.tight_layout()
@@ -584,7 +661,19 @@ def compare_pillar_vs_interpillar_overview(
     fig2.savefig(out_path2, dpi=200)
     plt.close(fig2)
 
-    print(f"Saved overview boxplots of pillar distances (6h / 24h) to: {out_path2}")
+    print(f"\nSaved overview boxplots of pillar distances (6h / 24h) to: {out_path2}")
+
+    # Save color mapping to CSV
+    color_rows_all = (color_rows_6h or []) + (color_rows_24h or [])
+    if color_rows_all:
+        import pandas as pd
+
+        df_colors = pd.DataFrame(color_rows_all)
+        colors_path = out_dir / "boxplot_colors_by_condition.csv"
+        df_colors.to_csv(colors_path, index=False)
+        print(f"Saved boxplot color mapping to: {colors_path}")
+    else:
+        print("No colors to save (no conditions found).")
 
 
 def center_image_by_extremum_abs(img: np.ndarray) -> np.ndarray:
@@ -606,11 +695,6 @@ def center_image_by_extremum_abs(img: np.ndarray) -> np.ndarray:
     shift_x = x_center - x_max
 
     return shift(img, shift=(shift_y, shift_x), order=3, mode="nearest")
-
-
-import pandas as pd
-import statsmodels.api as sm
-import statsmodels.formula.api as smf
 
 
 def testing_indentation_depths(
@@ -706,6 +790,48 @@ def testing_indentation_depths(
             print(f"\nNo effects significant at alpha = {alpha:.3f}.")
     else:
         print("\nWarning: ANOVA table does not contain column 'PR(>F)'.")
+
+    # ---- Prepare a cleaner version for LaTeX (xtable-like) ----
+    table_for_latex = anova_table.copy()
+
+    # Optional: rename columns to nicer names
+    col_rename = {}
+    if "sum_sq" in table_for_latex.columns:
+        col_rename["sum_sq"] = "Sum Sq"
+    if "df" in table_for_latex.columns:
+        col_rename["df"] = "Df"
+    if "F" in table_for_latex.columns:
+        col_rename["F"] = "F value"
+    if "PR(>F)" in table_for_latex.columns:
+        col_rename["PR(>F)"] = "Pr(>F)"
+
+    table_for_latex = table_for_latex.rename(columns=col_rename)
+
+    # Optional: round numeric columns
+    for col in table_for_latex.columns:
+        if np.issubdtype(table_for_latex[col].dtype, np.number):
+            table_for_latex[col] = table_for_latex[col].astype(float).round(4)
+
+    # Build LaTeX string (similar to xtable output)
+    # Use \sim in math mode for the model formula
+    caption = (
+        "ANOVA table for indentation depth "
+        "$d_{\\text{pillars}} \\sim "
+        "C(\\text{time}) * C(\\text{height}) * C(\\text{pitch})$"
+    )
+
+    latex_str = table_for_latex.to_latex(
+        index=True,
+        float_format="%.4f",
+        caption=caption,
+        label="tab:anova_pillars",
+        escape=False,  # allow math and \text{} in caption
+        column_format=None,  # let pandas infer; set like "lrrrr" if you prefer
+    )
+
+    latex_path = out_dir / "anova_pillars_xtable_style.tex"
+    latex_path.write_text(latex_str)
+    print(f"\nSaved LaTeX (xtable-style) ANOVA table to: {latex_path}")
 
     # ---- Save ANOVA table to CSV ----
     out_path = out_dir / "anova_time_height_pitch_pillars.csv"
