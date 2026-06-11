@@ -910,23 +910,31 @@ def center_image_by_extremum_abs(img: np.ndarray) -> np.ndarray:
     return shift(img, shift=(shift_y, shift_x), order=3, mode="nearest")
 
 
-def testing_indentation_depths(
+def _testing_generic_depths(
     rows: List[Dict[str, Optional[str]]],
     out_dir: Path,
-    alpha: float = 0.05,
+    alpha: float,
+    value_key: str,  # e.g., "avg_dist_pillar_barycenters"
+    df_col_name: str,  # e.g., "d_pillars" or "d_inter"
+    metric_label_for_print: str,  # e.g., "d_pillars" or "d_inter (interpillar distances)"
+    anova_label: str,  # e.g., "d_pillars" or "d_inter"
+    latex_caption: str,  # full LaTeX caption string
+    latex_filename: str,  # e.g., "anova_pillars_xtable_style.tex"
+    csv_filename: str,  # e.g., "anova_time_height_pitch_pillars.csv"
+    table_label: str,  # e.g., "tab:anova_pillars"
 ) -> None:
     """
-    Test whether the pillar distance d_pillars depends on:
-        - time,
-        - pillar_height,
-        - pitch,
-    including all interactions, via an OLS model with categorical factors and ANOVA.
+    Generic ANOVA helper for one distance metric y:
 
-    Prints the ANOVA table to stdout and saves it as CSV in out_dir.
+        y ~ C(time) * C(height) * C(pitch)
+
+    Parameters control which column from `rows` is used, how it is named
+    in the DataFrame and in outputs, and the filenames/labels for CSV
+    and LaTeX exports.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # ---- Build DataFrame with one row per valid measurement ----
+    #  1) Build DataFrame with one row per valid measurement
     data_records = []
     for row in rows:
         t = row.get("time")
@@ -935,15 +943,15 @@ def testing_indentation_depths(
         if not t or not h or not p:
             continue
 
-        d1_str = (row.get("avg_dist_pillar_barycenters") or "").strip()
+        val_str = (row.get(value_key) or "").strip()
         try:
-            d1 = float(d1_str)  # d_pillars
+            val = float(val_str)
         except ValueError:
             continue
 
         data_records.append(
             {
-                "d_pillars": d1,
+                df_col_name: val,
                 "time": str(t),
                 "height": str(h),
                 "pitch": str(p),
@@ -951,42 +959,43 @@ def testing_indentation_depths(
         )
 
     if not data_records:
-        print("No valid rows with distances and metadata to analyze in ANOVA.")
+        print(f"No valid rows with {df_col_name} and metadata to analyze in ANOVA.")
         return
 
     df = pd.DataFrame.from_records(data_records)
 
     # Drop any rows with NaN just in case
-    df = df.dropna(subset=["d_pillars", "time", "height", "pitch"])
+    df = df.dropna(subset=[df_col_name, "time", "height", "pitch"])
     if df.empty:
-        print("All rows became NaN after cleaning; cannot run ANOVA.")
+        print(f"All rows became NaN after cleaning; cannot run ANOVA for {df_col_name}.")
         return
 
-    print("\n=== Factorial analysis of d_pillars ===")
+    print(f"\n=== Factorial analysis of {metric_label_for_print} ===")
     print(f"Number of observations: {len(df)}")
 
     # Show basic description
-    desc = df["d_pillars"].describe()
-    print("\nSummary of d_pillars (all conditions):")
+    desc = df[df_col_name].describe()
+    print(f"\nSummary of {df_col_name} (all conditions):")
     print(desc.to_string())
 
-    # ---- Fit OLS model with categorical factors and all interactions ----
-    # Formula: d_pillars ~ C(time)*C(height)*C(pitch)
+    # 2) Fit OLS model with categorical factors and all interactions
+    # Formula: y ~ C(time)*C(height)*C(pitch)
+    formula = f"{df_col_name} ~ C(time) * C(height) * C(pitch)"
     try:
-        model = smf.ols("d_pillars ~ C(time) * C(height) * C(pitch)", data=df).fit()
+        model = smf.ols(formula, data=df).fit()
     except Exception as e:
-        print(f"Error fitting OLS model: {e}")
+        print(f"Error fitting OLS model for {df_col_name}: {e}")
         return
 
-    # Type II ANOVA is common for balanced-ish factorial designs.
+    # Type II ANOVA
     try:
         anova_table = sm.stats.anova_lm(model, typ=2)
     except Exception as e:
-        print(f"Error computing ANOVA table: {e}")
+        print(f"Error computing ANOVA table for {df_col_name}: {e}")
         return
 
-    # ---- Print ANOVA table ----
-    print("\nANOVA table (Type II) for d_pillars ~ C(time)*C(height)*C(pitch):")
+    # 3) Print ANOVA table
+    print(f"\nANOVA table (Type II) for {formula}:")
     print(anova_table.to_string())
 
     # Mark significant effects at the chosen alpha
@@ -995,19 +1004,18 @@ def testing_indentation_depths(
         significant_effects = anova_table.index[sig_mask].tolist()
 
         if significant_effects:
-            print(f"\nEffects significant at alpha = {alpha:.3f}:")
+            print(f"\nEffects on {anova_label} significant at alpha = {alpha:.3f}:")
             for eff in significant_effects:
                 p_val = anova_table.loc[eff, "PR(>F)"]
                 print(f"  {eff}: p = {p_val:.4g}")
         else:
-            print(f"\nNo effects significant at alpha = {alpha:.3f}.")
+            print(f"\nNo effects on {anova_label} significant at alpha = {alpha:.3f}.")
     else:
-        print("\nWarning: ANOVA table does not contain column 'PR(>F)'.")
+        print(f"\nWarning: ANOVA table for {anova_label} does not contain column 'PR(>F)'.")
 
-    # ---- Prepare a cleaner version for LaTeX (xtable-like) ----
+    # 4) Prepare a cleaner version for LaTeX (xtable-like)
     table_for_latex = anova_table.copy()
 
-    # Optional: rename columns to nicer names
     col_rename = {}
     if "sum_sq" in table_for_latex.columns:
         col_rename["sum_sq"] = "Sum Sq"
@@ -1020,39 +1028,61 @@ def testing_indentation_depths(
 
     table_for_latex = table_for_latex.rename(columns=col_rename)
 
-    # Optional: round numeric columns
     for col in table_for_latex.columns:
         if np.issubdtype(table_for_latex[col].dtype, np.number):
             table_for_latex[col] = table_for_latex[col].astype(float).round(4)
 
-    # Build LaTeX string (similar to xtable output)
-    # Use \sim in math mode for the model formula
-    caption = (
+    # Build LaTeX string
+    latex_str = table_for_latex.to_latex(
+        index=True,
+        float_format="%.4f",
+        caption=latex_caption,
+        label=table_label,
+        escape=False,
+        column_format=None,
+    )
+
+    latex_path = out_dir / latex_filename
+    latex_path.write_text(latex_str)
+    print(f"\nSaved LaTeX (xtable-style) ANOVA table for {df_col_name} to: {latex_path}")
+
+    # 5) Save ANOVA table to CSV
+    csv_path = out_dir / csv_filename
+    try:
+        anova_table.to_csv(csv_path)
+        print(f"\nSaved ANOVA table for {df_col_name} to: {csv_path}")
+    except Exception as e:
+        print(f"Error saving ANOVA CSV for {df_col_name} to {csv_path}: {e}")
+
+
+def testing_indentation_depths(
+    rows: List[Dict[str, Optional[str]]],
+    out_dir: Path,
+    alpha: float = 0.05,
+) -> None:
+    """
+    Wrapper around _testing_generic_depths for d_pillars
+    (avg_dist_pillar_barycenters).
+    """
+    latex_caption = (
         "ANOVA table for indentation depth "
         "$d_{\\text{pillars}} \\sim "
         "C(\\text{time}) * C(\\text{height}) * C(\\text{pitch})$"
     )
 
-    latex_str = table_for_latex.to_latex(
-        index=True,
-        float_format="%.4f",
-        caption=caption,
-        label="tab:anova_pillars",
-        escape=False,  # allow math and \text{} in caption
-        column_format=None,  # let pandas infer; set like "lrrrr" if you prefer
+    _testing_generic_depths(
+        rows=rows,
+        out_dir=out_dir,
+        alpha=alpha,
+        value_key="avg_dist_pillar_barycenters",
+        df_col_name="d_pillars",
+        metric_label_for_print="d_pillars",
+        anova_label="d_pillars",
+        latex_caption=latex_caption,
+        latex_filename="anova_pillars_xtable_style.tex",
+        csv_filename="anova_time_height_pitch_pillars.csv",
+        table_label="tab:anova_pillars",
     )
-
-    latex_path = out_dir / "anova_pillars_xtable_style.tex"
-    latex_path.write_text(latex_str)
-    print(f"\nSaved LaTeX (xtable-style) ANOVA table to: {latex_path}")
-
-    # ---- Save ANOVA table to CSV ----
-    out_path = out_dir / "anova_time_height_pitch_pillars.csv"
-    try:
-        anova_table.to_csv(out_path)
-        print(f"\nSaved ANOVA table to: {out_path}")
-    except Exception as e:
-        print(f"Error saving ANOVA CSV to {out_path}: {e}")
 
 
 def testing_interpillar_depths(
@@ -1061,136 +1091,25 @@ def testing_interpillar_depths(
     alpha: float = 0.05,
 ) -> None:
     """
-    Test whether the interpillar distance d_inter depends on:
-        - time,
-        - pillar_height,
-        - pitch,
-    including all interactions, via an OLS model with categorical factors and ANOVA.
-
-    Prints the ANOVA table to stdout, saves it as CSV, and writes a LaTeX table.
+    Wrapper around _testing_generic_depths for d_inter
+    (avg_dist_inter_pillars).
     """
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    # ---- Build DataFrame with one row per valid measurement ----
-    data_records = []
-    for row in rows:
-        t = row.get("time")
-        h = row.get("pillar_height")
-        p = row.get("pitch")
-        if not t or not h or not p:
-            continue
-
-        d2_str = (row.get("avg_dist_inter_pillars") or "").strip()
-        try:
-            d2 = float(d2_str)  # d_inter
-        except ValueError:
-            continue
-
-        data_records.append(
-            {
-                "d_inter": d2,
-                "time": str(t),
-                "height": str(h),
-                "pitch": str(p),
-            }
-        )
-
-    if not data_records:
-        print("No valid rows with interpillar distances and metadata to analyze in ANOVA.")
-        return
-
-    df = pd.DataFrame.from_records(data_records)
-
-    # Drop any rows with NaN just in case
-    df = df.dropna(subset=["d_inter", "time", "height", "pitch"])
-    if df.empty:
-        print("All rows became NaN after cleaning; cannot run ANOVA (interpillar).")
-        return
-
-    print("\n=== Factorial analysis of d_inter (interpillar distances) ===")
-    print(f"Number of observations: {len(df)}")
-
-    # Show basic description
-    desc = df["d_inter"].describe()
-    print("\nSummary of d_inter (all conditions):")
-    print(desc.to_string())
-
-    # ---- Fit OLS model with categorical factors and all interactions ----
-    # Formula: d_inter ~ C(time)*C(height)*C(pitch)
-    try:
-        model = smf.ols("d_inter ~ C(time) * C(height) * C(pitch)", data=df).fit()
-    except Exception as e:
-        print(f"Error fitting OLS model for d_inter: {e}")
-        return
-
-    # Type II ANOVA
-    try:
-        anova_table = sm.stats.anova_lm(model, typ=2)
-    except Exception as e:
-        print(f"Error computing ANOVA table for d_inter: {e}")
-        return
-
-    # ---- Print ANOVA table ----
-    print("\nANOVA table (Type II) for d_inter ~ C(time)*C(height)*C(pitch):")
-    print(anova_table.to_string())
-
-    # Mark significant effects at the chosen alpha
-    if "PR(>F)" in anova_table.columns:
-        sig_mask = anova_table["PR(>F)"] < alpha
-        significant_effects = anova_table.index[sig_mask].tolist()
-
-        if significant_effects:
-            print(f"\nEffects on d_inter significant at alpha = {alpha:.3f}:")
-            for eff in significant_effects:
-                p_val = anova_table.loc[eff, "PR(>F)"]
-                print(f"  {eff}: p = {p_val:.4g}")
-        else:
-            print(f"\nNo effects on d_inter significant at alpha = {alpha:.3f}.")
-    else:
-        print("\nWarning: ANOVA table for d_inter does not contain column 'PR(>F)'.")
-
-    # ---- Prepare a cleaner version for LaTeX (xtable-like) ----
-    table_for_latex = anova_table.copy()
-
-    col_rename = {}
-    if "sum_sq" in table_for_latex.columns:
-        col_rename["sum_sq"] = "Sum Sq"
-    if "df" in table_for_latex.columns:
-        col_rename["df"] = "Df"
-    if "F" in table_for_latex.columns:
-        col_rename["F"] = "F value"
-    if "PR(>F)" in table_for_latex.columns:
-        col_rename["PR(>F)"] = "Pr(>F)"
-
-    table_for_latex = table_for_latex.rename(columns=col_rename)
-
-    for col in table_for_latex.columns:
-        if np.issubdtype(table_for_latex[col].dtype, np.number):
-            table_for_latex[col] = table_for_latex[col].astype(float).round(4)
-
-    caption = (
+    latex_caption = (
         "ANOVA table for interpillar distance "
         "$d_{\\text{inter}} \\sim "
         "C(\\text{time}) * C(\\text{height}) * C(\\text{pitch})$"
     )
 
-    latex_str = table_for_latex.to_latex(
-        index=True,
-        float_format="%.4f",
-        caption=caption,
-        label="tab:anova_interpillars",
-        escape=False,
-        column_format=None,
+    _testing_generic_depths(
+        rows=rows,
+        out_dir=out_dir,
+        alpha=alpha,
+        value_key="avg_dist_inter_pillars",
+        df_col_name="d_inter",
+        metric_label_for_print="d_inter (interpillar distances)",
+        anova_label="d_inter",
+        latex_caption=latex_caption,
+        latex_filename="anova_interpillars_xtable_style.tex",
+        csv_filename="anova_time_height_pitch_interpillars.csv",
+        table_label="tab:anova_interpillars",
     )
-
-    latex_path = out_dir / "anova_interpillars_xtable_style.tex"
-    latex_path.write_text(latex_str)
-    print(f"\nSaved LaTeX (xtable-style) ANOVA table for d_inter to: {latex_path}")
-
-    # ---- Save ANOVA table to CSV ----
-    out_path = out_dir / "anova_time_height_pitch_interpillars.csv"
-    try:
-        anova_table.to_csv(out_path)
-        print(f"\nSaved ANOVA table for d_inter to: {out_path}")
-    except Exception as e:
-        print(f"Error saving ANOVA CSV for d_inter to {out_path}: {e}")
