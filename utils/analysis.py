@@ -994,9 +994,58 @@ def _testing_generic_depths(
         print(f"Error computing ANOVA table for {df_col_name}: {e}")
         return
 
-    # 3) Print ANOVA table
+    # 3) Format ANOVA table for printing / export
+    anova_out = anova_table.copy()
+
+    # Ensure mean_sq exists (statsmodels usually provides it, but be safe)
+    if "mean_sq" not in anova_out.columns and {"sum_sq", "df"}.issubset(anova_out.columns):
+        anova_out["mean_sq"] = anova_out["sum_sq"] / anova_out["df"]
+
+    # Add significance codes column based on p-values, except for residuals
+    signif_codes = []
+    for idx, row in anova_out.iterrows():
+        p = row.get("PR(>F)", np.nan)
+        # Detect residual rows (often named 'Residual' or similar)
+        is_resid = isinstance(idx, str) and "resid" in idx.lower()
+        if is_resid or pd.isna(p):
+            code = ""
+        elif p < 0.001:
+            code = "***"
+        elif p < 0.01:
+            code = "**"
+        elif p < 0.05:
+            code = "*"
+        elif p < 0.1:
+            code = "."
+        else:
+            code = " "
+        signif_codes.append(code)
+
+    anova_out["Signif"] = signif_codes
+
+    # For residuals: do not show NaN for F / PR(>F); leave them blank
+    mask_resid = anova_out.index.to_series().astype(str).str.contains("resid", case=False, na=False)
+
+    if "F" in anova_out.columns:
+        # allow empty strings without dtype error
+        anova_out["F"] = anova_out["F"].astype(object)
+        anova_out.loc[mask_resid, "F"] = ""
+
+    if "PR(>F)" in anova_out.columns:
+        anova_out["PR(>F)"] = anova_out["PR(>F)"].astype(object)
+        anova_out.loc[mask_resid, "PR(>F)"] = ""
+
+    # Reorder columns: Df Sum Sq Mean Sq F value Pr(>F) Signif
+    col_order = []
+    for c in ["df", "sum_sq", "mean_sq", "F", "PR(>F)", "Signif"]:
+        if c in anova_out.columns:
+            col_order.append(c)
+    anova_out = anova_out[col_order]
+
+    # 3) Print ANOVA table (formatted)
     print(f"\nANOVA table (Type II) for {formula}:")
-    print(anova_table.to_string())
+    print(anova_out.to_string())
+    print("\n## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1")
 
     # Mark significant effects at the chosen alpha
     if "PR(>F)" in anova_table.columns:
@@ -1013,14 +1062,16 @@ def _testing_generic_depths(
     else:
         print(f"\nWarning: ANOVA table for {anova_label} does not contain column 'PR(>F)'.")
 
-    # 4) Prepare a cleaner version for LaTeX (xtable-like)
-    table_for_latex = anova_table.copy()
+    # 5) Prepare a cleaner version for LaTeX (xtable-like)
+    table_for_latex = anova_out.copy()
 
     col_rename = {}
-    if "sum_sq" in table_for_latex.columns:
-        col_rename["sum_sq"] = "Sum Sq"
     if "df" in table_for_latex.columns:
         col_rename["df"] = "Df"
+    if "sum_sq" in table_for_latex.columns:
+        col_rename["sum_sq"] = "Sum Sq"
+    if "mean_sq" in table_for_latex.columns:
+        col_rename["mean_sq"] = "Mean Sq"
     if "F" in table_for_latex.columns:
         col_rename["F"] = "F value"
     if "PR(>F)" in table_for_latex.columns:
@@ -1028,8 +1079,10 @@ def _testing_generic_depths(
 
     table_for_latex = table_for_latex.rename(columns=col_rename)
 
+    from pandas.api.types import is_numeric_dtype
+
     for col in table_for_latex.columns:
-        if np.issubdtype(table_for_latex[col].dtype, np.number):
+        if is_numeric_dtype(table_for_latex[col]):
             table_for_latex[col] = table_for_latex[col].astype(float).round(4)
 
     # Build LaTeX string
@@ -1042,14 +1095,17 @@ def _testing_generic_depths(
         column_format=None,
     )
 
+    # Append the significance codes line below the table
+    latex_str += "\n\n## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n"
+
     latex_path = out_dir / latex_filename
     latex_path.write_text(latex_str)
     print(f"\nSaved LaTeX (xtable-style) ANOVA table for {df_col_name} to: {latex_path}")
 
-    # 5) Save ANOVA table to CSV
+    # 6) Save ANOVA table to CSV
     csv_path = out_dir / csv_filename
     try:
-        anova_table.to_csv(csv_path)
+        anova_out.to_csv(csv_path)
         print(f"\nSaved ANOVA table for {df_col_name} to: {csv_path}")
     except Exception as e:
         print(f"Error saving ANOVA CSV for {df_col_name} to {csv_path}: {e}")
