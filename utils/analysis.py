@@ -1035,6 +1035,20 @@ def _testing_generic_depths(
         anova_out["PR(>F)"] = anova_out["PR(>F)"].astype(object)
         anova_out.loc[mask_resid, "PR(>F)"] = ""
 
+        # Format p-values in scientific notation (e.g. 1.23e-04)
+        def _fmt_p(val):
+            if val == "" or pd.isna(val):
+                return val
+            try:
+                return f"{float(val):.2e}"
+            except Exception:
+                return val
+
+        anova_out["PR(>F)"] = anova_out["PR(>F)"].map(_fmt_p)
+
+    # Reorder columns: Df Sum Sq Mean Sq F value Pr(>F) Signif
+    col_order = []
+
     # Reorder columns: Df Sum Sq Mean Sq F value Pr(>F) Signif
     col_order = []
     for c in ["df", "sum_sq", "mean_sq", "F", "PR(>F)", "Signif"]:
