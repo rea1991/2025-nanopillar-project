@@ -23,13 +23,13 @@ def parse_cli() -> argparse.Namespace:
     parser.add_argument(
         "distances_summary",
         type=Path,
-        help="Path to distances_summary.csv produced by run_project_from_csv.py.",
+        help="Path to distances_summary.csv produced by run_pillar_vs_interpillar_curvature_projections_from_csv.py.",
     )
 
     parser.add_argument(
         "classification",
         type=Path,
-        help="Path to classification.csv produced by run_quantify_from_csv.py.",
+        help="Path to classification.csv produced by run_quantify_pillar_nucleus_proximity_from_csv.py.",
     )
 
     parser.add_argument(
