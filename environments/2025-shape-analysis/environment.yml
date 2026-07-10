@@ -1,0 +1,25 @@
+# Copyright (C) 2025 Andrea Raffo <andrea.raffo@ibv.uio.no>
+#
+# SPDX-License-Identifier: MIT
+
+name: 2025-shape-analysis
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.14
+  - pip
+  - ipykernel
+  - ipython
+  - matplotlib
+  - numpy
+  - ocl_icd_wrapper_apple
+  - pandas
+  - plotly
+  - pyclesperanto
+  - pymeshlab
+  - scipy
+
+  # Pip-only packages:
+  - pip:
+      - opencv-python
