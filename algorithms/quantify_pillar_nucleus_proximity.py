@@ -15,10 +15,10 @@ from numpy.typing import NDArray
 class ProcessingParams:
     roi_length: float = 1.5  # generalized cylinder: length of the rectangular base
     roi_height: float = 1.5  # generalized cylinder: height of the rectangular base
-    band_width: float = 10.0  # surrounding coverage test: thickness of the band outside the region on each side
+    band_width: float = 5.0  # surrounding coverage test: thickness of the band outside the region on each side
     bins: int = 10  # surrounding coverage test: number of bins per side
     pad: float = 0.0  # surrounding coverage test: extra margin added along the varying axis
-    min_per_bin: int = 500  # surrounding coverage test: minimum number of points required in each bin
+    min_per_bin: int = 200  # surrounding coverage test: minimum number of points required in each bin
     epsilon: float = 0.5  # point-cloud proximity test: max distance for a point in p1 to be considered close to p2
 
 
