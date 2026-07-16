@@ -7,12 +7,12 @@ import sys
 from pathlib import Path
 
 THIS_DIR = os.path.dirname(__file__)
-BASE_DIR = os.path.abspath(os.path.join(THIS_DIR, ".."))
+BASE_DIR = os.path.abspath(os.path.join(THIS_DIR, "../.."))
 sys.path.append(BASE_DIR)
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
-from utils import analysis, plot_projections
+from analysis.helpers import pillar_depths_analysis, plot_projections
 
 
 def parse_cli() -> argparse.Namespace:
@@ -390,25 +390,25 @@ def main() -> None:
 
     # Statistical analysis grouped by (pillar_height, pitch)
     print("\n=== Statistical analysis: comparing neighborhoods... ===")
-    analysis.compare_pillar_vs_interpillar_depths(
+    pillar_depths_analysis.compare_pillar_vs_interpillar_depths(
         rows_with_meta_and_paths,
         out_dir=args.out_dir / "compare_pillar_vs_interpillar_depths",
     )
 
     print("\n=== Statistical analysis: comparing pillar vs interpillar... ===")
-    analysis.compare_pillar_vs_interpillar_overview(
+    pillar_depths_analysis.compare_pillar_vs_interpillar_overview(
         rows_with_meta_and_paths,
         out_dir=args.out_dir / "compare_pillar_vs_interpillar_depths",
     )
 
     print("\n=== Statistical analysis: comparing pillar vs interpillar via hypothesis testing... ===")
-    analysis.testing_indentation_depths(
+    pillar_depths_analysis.testing_indentation_depths(
         rows_with_meta_and_paths,
         out_dir=args.out_dir / "compare_pillar_vs_interpillar_depths",
         alpha=0.05,
     )
 
-    analysis.testing_interpillar_depths(
+    pillar_depths_analysis.testing_interpillar_depths(
         rows_with_meta_and_paths,
         out_dir=args.out_dir / "compare_pillar_vs_interpillar_depths",
         alpha=0.05,

@@ -2,8 +2,10 @@ from typing import List, Tuple
 
 import pandas as pd
 
-from algorithms.analyze_pillar_effects_on_nuclear_meshes import parse_filename_tokens
 from analysis.helpers import basics
+from analysis.pipelines.analyse_pillar_effects_on_nuclear_meshes import (
+    parse_filename_tokens,
+)
 
 
 def augment_with_metadata(df: pd.DataFrame) -> pd.DataFrame:

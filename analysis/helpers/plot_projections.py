@@ -10,10 +10,11 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.colors import LinearSegmentedColormap, Normalize
 
 THIS_DIR = os.path.dirname(__file__)
-BASE_DIR = os.path.abspath(os.path.join(THIS_DIR, "../"))
+BASE_DIR = os.path.abspath(os.path.join(THIS_DIR, "../../scratch/"))
 sys.path.append(BASE_DIR)
 
-from utils import analysis, meshlab_colormap
+from analysis.helpers import pillar_depths_analysis
+from utils import meshlab_colormap
 
 
 def sanitize(s: str) -> str:
@@ -375,7 +376,7 @@ def plot_mean_projections(
     """
 
     # Build groups: key = (time, pillar_height, pitch)
-    groups = analysis.group_rows_by_condition(rows)
+    groups = pillar_depths_analysis.group_rows_by_condition(rows)
     if not groups:
         print("No rows with time, pillar_height, and pitch metadata to plot.")
         return
@@ -397,7 +398,7 @@ def plot_mean_projections(
 
         mean_around = np.mean(around_stack, axis=0)
         mean_away = np.mean(away_stack, axis=0)
-        mean_around = analysis.center_image_by_extremum_abs(mean_around)
+        mean_around = pillar_depths_analysis.center_image_by_extremum_abs(mean_around)
 
         if plot_mode == "meshlab":
             plot_mean_projections_meshlab(mean_around, mean_away, t, h, p, out_dir, debug)
