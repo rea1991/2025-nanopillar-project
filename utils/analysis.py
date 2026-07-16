@@ -5,7 +5,6 @@ from typing import Dict, List, Optional, Tuple
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import seaborn as sns
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from scipy import stats
@@ -141,6 +140,9 @@ def _plot_group_pillar_vs_interpillar(
       - Paired scatter/line plot of pillars vs. interpillars.
       - Boxplot of differences (d_pillars - d_inter) with a reference line at 0.
     """
+
+    import seaborn as sns
+
     n = len(diffs)
 
     fig, (ax_left, ax_right) = plt.subplots(1, 2, figsize=(8, 4))
