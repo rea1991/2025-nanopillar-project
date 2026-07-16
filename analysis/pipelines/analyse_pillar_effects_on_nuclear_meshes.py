@@ -1,16 +1,20 @@
 import argparse
 import csv
 import math
-import os
 import re
 import sys
 from pathlib import Path
-
-THIS_DIR = os.path.dirname(__file__)
-BASE_DIR = os.path.abspath(os.path.join(THIS_DIR, "../.."))
-sys.path.append(BASE_DIR)
-
 from typing import Any, Dict, List, Optional
+
+THIS_DIR = Path(__file__).resolve().parent
+BASE_DIR = THIS_DIR.parents[1].resolve()
+
+if str(BASE_DIR) not in sys.path:
+    sys.path.append(str(BASE_DIR))
+
+RESULTS_DIR = BASE_DIR / "results"
+TABLES_DIR = RESULTS_DIR / "tables"
+FIGURES_DIR = RESULTS_DIR / "figures"
 
 from analysis.helpers import pillar_depths_analysis, plot_projections
 
@@ -30,13 +34,6 @@ def parse_cli() -> argparse.Namespace:
         "classification",
         type=Path,
         help="Path to classification.csv produced by run_quantify_pillar_nucleus_proximity_from_csv.py.",
-    )
-
-    parser.add_argument(
-        "--out-dir",
-        required=True,
-        type=Path,
-        help="Output directory where plots and other results will be stored.",
     )
 
     parser.add_argument(
@@ -377,13 +374,17 @@ def main() -> None:
     print(f"*) Entries with only pillar distance: {n_with_pillar_only}")
     print(f"*) Entries with no distances: {n_with_none}")
 
-    # Plots
+    # --- Plots ---
+    # Root folder for figures
+    figures_svg_root = FIGURES_DIR / "SVG" / "nuclei" / "local_shape_analysis"
+    figures_svg_root.mkdir(parents=True, exist_ok=True)
+
     print("\n=== Plotting mean projections... ===")
     for plot_mode in ["meshlab", "auto_range", "fixed_by_height", "standardize"]:
         print(f"Plotting with plot_mode={plot_mode}...")
         plot_projections.plot_mean_projections(
             rows_with_meta_and_paths,
-            out_dir=args.out_dir / "mean_projection_plots",
+            out_dir=figures_svg_root,
             plot_mode=plot_mode,
             debug=args.debug,
         )
@@ -392,25 +393,25 @@ def main() -> None:
     print("\n=== Statistical analysis: comparing neighborhoods... ===")
     pillar_depths_analysis.compare_pillar_vs_interpillar_depths(
         rows_with_meta_and_paths,
-        out_dir=args.out_dir / "compare_pillar_vs_interpillar_depths",
+        out_dir=figures_svg_root,
     )
 
     print("\n=== Statistical analysis: comparing pillar vs interpillar... ===")
     pillar_depths_analysis.compare_pillar_vs_interpillar_overview(
         rows_with_meta_and_paths,
-        out_dir=args.out_dir / "compare_pillar_vs_interpillar_depths",
+        out_dir=figures_svg_root,
     )
 
     print("\n=== Statistical analysis: comparing pillar vs interpillar via hypothesis testing... ===")
     pillar_depths_analysis.testing_indentation_depths(
         rows_with_meta_and_paths,
-        out_dir=args.out_dir / "compare_pillar_vs_interpillar_depths",
+        out_dir=TABLES_DIR,
         alpha=0.05,
     )
 
     pillar_depths_analysis.testing_interpillar_depths(
         rows_with_meta_and_paths,
-        out_dir=args.out_dir / "compare_pillar_vs_interpillar_depths",
+        out_dir=TABLES_DIR,
         alpha=0.05,
     )
 

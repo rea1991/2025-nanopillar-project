@@ -670,18 +670,6 @@ def compare_pillar_vs_interpillar_overview(
 
     print(f"\nSaved overview boxplots of pillar distances (6h / 24h) to: {out_path2}")
 
-    # Save color mapping to CSV
-    color_rows_all = (color_rows_6h or []) + (color_rows_24h or [])
-    if color_rows_all:
-        import pandas as pd
-
-        df_colors = pd.DataFrame(color_rows_all)
-        colors_path = out_dir / "boxplot_colors_by_condition.csv"
-        df_colors.to_csv(colors_path, index=False)
-        print(f"Saved boxplot color mapping to: {colors_path}")
-    else:
-        print("No colors to save (no conditions found).")
-
     # -------- 3) overview_boxplots_pillar_vs_interpillar_pairs_6h_24h.svg --------
 
     def _collect_merged_pillars_and_inters(time_value: str):
@@ -934,7 +922,6 @@ def _testing_generic_depths(
     in the DataFrame and in outputs, and the filenames/labels for CSV
     and LaTeX exports.
     """
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     #  1) Build DataFrame with one row per valid measurement
     data_records = []
@@ -1114,12 +1101,16 @@ def _testing_generic_depths(
     # Append the significance codes line below the table
     latex_str += "\n\n## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n"
 
-    latex_path = out_dir / latex_filename
+    latex_path = out_dir / "LaTeX" / "nuclei" / "local_shape_analysis"
+    latex_path.mkdir(parents=True, exist_ok=True)
+    latex_path = latex_path / latex_filename
     latex_path.write_text(latex_str)
     print(f"\nSaved LaTeX (xtable-style) ANOVA table for {df_col_name} to: {latex_path}")
 
     # 6) Save ANOVA table to CSV
-    csv_path = out_dir / csv_filename
+    csv_path = out_dir / "CSV" / "nuclei" / "local_shape_analysis"
+    csv_path.mkdir(parents=True, exist_ok=True)
+    csv_path = csv_path / csv_filename
     try:
         anova_out.to_csv(csv_path)
         print(f"\nSaved ANOVA table for {df_col_name} to: {csv_path}")
