@@ -20,8 +20,9 @@ if str(BASE_DIR) not in sys.path:
     sys.path.append(str(BASE_DIR))
 
 from algorithms.point_sampling import sample_centroids_from_filtered_triangulation
-from utils import geometry_processing, linear_algebra, meshlab_colormap
-from utils import quantify_pillar_nucleus_proximity as qpnp
+from geometry_processing.helpers import geometry
+from geometry_processing.helpers import quantify_pillar_nucleus_proximity as qpnp
+from utils import linear_algebra, meshlab_colormap
 
 CURVATURE_IDX = {
     "mean_curvature": 0,
@@ -242,7 +243,7 @@ def projected_local_neighborhood(
     verts_cnt_in_roi = verts_in_roi - p + np.array([0, h / 2, l / 2])
     curvs_in_roi = curvs[verts_in_generalized_cylinder_idx]
 
-    proj, counts = geometry_processing.project_neighborhood(
+    proj, counts = geometry.project_neighborhood(
         verts_cnt_in_roi,
         curvs_in_roi,
         l,

@@ -14,7 +14,7 @@ BASE_DIR = THIS_DIR.parents[1].resolve()
 if str(BASE_DIR) not in sys.path:
     sys.path.append(str(BASE_DIR))
 
-import utils.geometry_processing as geometry_processing
+import geometry_processing.helpers.geometry as geometry
 
 
 @dataclass
@@ -105,7 +105,7 @@ def assess_pillar_nucleus_contact(
     """
 
     # 1) Generalized cylinder around given point p (e.g., pillar barycenter)
-    idx = geometry_processing.find_nearest_submesh_in_generalized_cylinder(
+    idx = geometry.find_nearest_submesh_in_generalized_cylinder(
         verts,
         faces,
         p,
@@ -132,7 +132,7 @@ def assess_pillar_nucleus_contact(
 
     # 3) Label this pillar
     if apply_proximity_criterion:
-        mask = geometry_processing.points_within_epsilon(
+        mask = geometry.points_within_epsilon(
             p1=verts_in_generalized_cylinder,
             p2=pillar,
             epsilon=params.epsilon,
