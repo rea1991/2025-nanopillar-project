@@ -12,6 +12,7 @@ BASE_DIR = THIS_DIR.parents[1].resolve()
 if str(BASE_DIR) not in sys.path:
     sys.path.append(str(BASE_DIR))
 
+DATA_DIR = BASE_DIR / "data"
 RESULTS_DIR = BASE_DIR / "results"
 TABLES_DIR = RESULTS_DIR / "tables"
 FIGURES_DIR = RESULTS_DIR / "figures"
@@ -25,14 +26,16 @@ def parse_cli() -> argparse.Namespace:
     )
 
     parser.add_argument(
-        "distances_summary",
+        "--distances",
         type=Path,
+        default=DATA_DIR / "processed" / "curvatures" / "all_distances.csv",
         help="Path to distances_summary.csv produced by run_pillar_vs_interpillar_curvature_projections_from_csv.py.",
     )
 
     parser.add_argument(
-        "classification",
+        "--classifications",
         type=Path,
+        default=DATA_DIR / "processed" / "classification" / "all_classifications.csv",
         help="Path to classification.csv produced by run_quantify_pillar_nucleus_proximity_from_csv.py.",
     )
 
@@ -321,7 +324,7 @@ def augment_with_summary(
 def main() -> None:
     args = parse_cli()
 
-    csv_path_distances_summary: Path = args.distances_summary
+    csv_path_distances_summary: Path = args.distances
     print("\n=== Data loading... ===")
     print(f"\nLoading distances from: {csv_path_distances_summary}")
 
@@ -338,7 +341,7 @@ def main() -> None:
     rows_with_meta_and_paths = add_projection_paths(rows_with_meta, base_dir, debug=args.debug)
 
     # Load PPRs and classification values
-    csv_path_classification: Path = args.classification
+    csv_path_classification: Path = args.classifications
     print(f"\nLoading summary data from: {csv_path_classification}")
     summary_mapping = load_summary_csv(csv_path_classification)
     rows_with_meta_and_paths = augment_with_summary(rows_with_meta_and_paths, summary_mapping)
