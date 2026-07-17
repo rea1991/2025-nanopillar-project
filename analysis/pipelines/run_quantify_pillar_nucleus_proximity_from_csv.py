@@ -13,7 +13,7 @@ if str(BASE_DIR) not in sys.path:
 
 DATA_DIR = BASE_DIR / "data"
 
-import analysis.helpers.quantify_pillar_nucleus_proximity as qpnp
+import utils.quantify_pillar_nucleus_proximity as qpnp
 
 
 def infer_out_dir_from_csv(csv_path: Path) -> Path:

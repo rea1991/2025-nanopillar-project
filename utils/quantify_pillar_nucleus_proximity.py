@@ -14,7 +14,7 @@ BASE_DIR = THIS_DIR.parents[1].resolve()
 if str(BASE_DIR) not in sys.path:
     sys.path.append(str(BASE_DIR))
 
-import analysis.helpers.geometry_processing as geometry_processing
+import utils.geometry_processing as geometry_processing
 
 
 @dataclass
