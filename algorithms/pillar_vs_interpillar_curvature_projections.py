@@ -4,7 +4,6 @@ import pathlib
 import sys
 from typing import Optional, Sequence, Tuple
 
-import geometry_processing
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
@@ -14,13 +13,15 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.colors import LinearSegmentedColormap, Normalize
 from numpy.typing import NDArray
 
+from analysis.helpers import geometry_processing
+from analysis.helpers import quantify_pillar_nucleus_proximity as qpnp
+
 THIS_DIR = os.path.dirname(__file__)
 UTILS_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", "utils"))
 sys.path.append(UTILS_DIR)
 import linear_algebra
 import meshlab_colormap
 import parse_filenames
-import quantify_pillar_nucleus_proximity as qpnp
 from point_sampling import sample_centroids_from_filtered_triangulation
 
 CURVATURE_IDX = {

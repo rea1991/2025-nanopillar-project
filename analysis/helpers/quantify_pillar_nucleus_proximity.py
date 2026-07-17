@@ -1,14 +1,20 @@
 import argparse
-import os
 import pathlib
 import sys
 from dataclasses import dataclass
-from typing import Optional, Sequence, Tuple
+from typing import Optional, Tuple
 
-import geometry_processing
 import numpy as np
 import pymeshlab
 from numpy.typing import NDArray
+
+THIS_DIR = pathlib.Path(__file__).resolve().parent
+BASE_DIR = THIS_DIR.parents[1].resolve()
+
+if str(BASE_DIR) not in sys.path:
+    sys.path.append(str(BASE_DIR))
+
+import analysis.helpers.geometry_processing as geometry_processing
 
 
 @dataclass
@@ -339,7 +345,7 @@ def make_cli() -> argparse.ArgumentParser:
 
     cli.add_argument(
         "--debug",
-        action="store_true",
+        action="store_false",
         help="If set, save various point clouds for debugging.",
     )
 
@@ -365,7 +371,6 @@ def process_one(
     # Define a per-nucleus output directory
     nuc_name = pathlib.Path(mesh_path).parent.name  # e.g. "nuc1"
     out_dir = out_root / pillar_path.stem.split("_nuc")[0] / nuc_name
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     if debug:
         out_dir.mkdir(parents=True, exist_ok=True)
