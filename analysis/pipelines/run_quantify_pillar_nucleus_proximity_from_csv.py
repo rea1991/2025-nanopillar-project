@@ -38,8 +38,9 @@ def parse_cli() -> argparse.Namespace:
     )
 
     parser.add_argument(
-        "csv",
+        "--csv",
         type=Path,
+        required=True,
         help="Path to a CSV file with columns 'mesh_path' and 'pillar_path'.",
     )
 
