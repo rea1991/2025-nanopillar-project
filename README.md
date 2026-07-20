@@ -20,6 +20,17 @@ python geometry_processing/pipelines/run_pillar_vs_interpillar_curvature_project
 
 ### Quantify proximity (and generating classification vector)
 
+To convert pillar coordinate files from .npz to .xyz, run the following (after updating REP number, time and pillar
+height) in both `--coords-root` and `--recon-root`:
+
+```bash
+python geometry_processing/pipelines/convert_npy_to_xyz.py \
+--coords-root data/input/SoRa_HeLa_6h_24h/REP1/coordinate_files/pillars/6h/1000nm \
+--recon-root data/processed/SoRa_HeLa_6h_24h/REP1/pillars/6h/1000nm
+```
+
+To study the proximity of pillars to nuclei, run the following (after updating REP number in `--csv` and `--out-dir`):
+
 ```bash
 python python geometry_processing/pipelines/run_quantify_pillar_nucleus_proximity_from_csv.py  \
 --csv data/processed/curvatures/REP1/REP1_mesh_curvature_pillar_triplets.csv  \
