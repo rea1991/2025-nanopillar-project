@@ -148,7 +148,7 @@ def get_properties_to_analyse(what: str) -> List[str]:
             "intermediate_axis_nucleus",
             "minor_axis_nucleus",
             "sphericity",
-            "elongation",
+            # "elongation",
             "flatness",
             "Distance_nuc_centroid_actin_plane",
         ]
