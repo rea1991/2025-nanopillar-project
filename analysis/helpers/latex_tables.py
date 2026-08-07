@@ -282,3 +282,78 @@ def build_combined_mwu_latex_table(
     tex_lines.append(r"\end{table*}")
 
     return "\n".join(tex_lines)
+
+
+def build_median_latex_table(median_df: pd.DataFrame, properties: List[str], what: str) -> str:
+    """
+    Build a single wide LaTeX table: rows = (time, pitch, height), columns = properties.
+    Property names are rotated 90 degrees as headers, and the whole table is wrapped in
+    \\resizebox so it still fits the page width even with many properties (e.g. condensates).
+    """
+
+    # TODO This should be adopted for plots too
+    _HEADER_LABELS = {
+        "volume_nucleus_um3": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Volume\\($\micro{}$m${}^3$)}",
+        "major_axis_nucleus": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Major\\axis ($\micro{}$m${}$)}",
+        "intermediate_axis_nucleus": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Intermediate\\axis ($\micro{}$m${}$)}",
+        "minor_axis_nucleus": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Minor\\axis ($\micro{}$m${}$)}",
+        "sphericity": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Sphericity}",
+        "flatness": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Flatness}",
+        "Distance_nuc_centroid_actin_plane": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Actin to\\nucleus centroid\\distance ($\micro{}$m)}",
+        "tot_num_condensates": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Total number\\of HP1$\alpha$\\condensates}",
+        "total_volume_condensates_scaled": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Total volume\\of HP1$\alpha$\\cond. scaled}",
+        "p_minimal_distance_condensates_scaled": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Peripherical\\distance of HP1$\alpha$\\cond. scaled}",
+        "mean_intensity_corrected": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Mean\\corrected\\intensity}",
+        "volume_condensates_um3": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Volume\\of HP1$\alpha$ cond.\\($\micro{}$m${}^3$)}",
+        "major_axis_HP1": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Major\\axis ($\micro{}$m)}",
+        "intermediate_axis_HP1": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Intermediate\\axis ($\micro{}$m)}",
+        "minor_axis_HP1": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Minor\\axis ($\micro{}$m)}",
+        "r_dist_condensates_scaled": r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Radial distance\\of HP1$\alpha$\\cond. scaled}",
+    }
+
+    n_props = len(properties)
+    col_spec = "|c|c|c|" + "c|" * n_props
+
+    lines: List[str] = []
+    lines.append(r"\begin{table*}")
+    lines.append(r"\renewcommand{\arraystretch}{1.2}")
+    lines.append(r"\centering")
+    lines.append(r"\resizebox{\textwidth}{!}{%")
+    lines.append(rf"\begin{{tabular}}{{{col_spec}}}")
+    lines.append(r"\hline")
+
+    prop_headers = " & ".join(
+        _HEADER_LABELS.get(p, rf"\cellcolor{{ForestGreen!15}}\rotatebox{{90}}{{{_latex_escape(p)}}}")
+        for p in properties
+    )
+    lines.append(
+        r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Time} & "
+        r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Pitch\\(\micro{}m)} & "
+        r"\cellcolor{ForestGreen!15}\shortstack{\rule{0pt}{2.5ex}Height\\(\micro{}m)} & " + prop_headers + r" \\"
+    )
+    lines.append(r"\hline")
+
+    for _, r in median_df.iterrows():
+        time_str = "6h" if r["time_norm"] == "6 hours" else "24h"
+
+        if r["pitch"] == "control":
+            pitch_str = "Control"
+            height_str = "--"
+        else:
+            pitch_str = _pitch_label(r["pitch"])
+            height_str = _height_value(r["height"])
+
+        val_strs = [f"{r[p]:.3f}" if pd.notna(r[p]) else "" for p in properties]
+
+        line = f"{time_str} & {pitch_str} & {height_str} & " + " & ".join(val_strs) + r" \\"
+        lines.append(line)
+
+    lines.append(r"\hline")
+    lines.append(r"\end{tabular}%")
+    lines.append(r"}")
+    lines.append(
+        rf"\caption{{Median values of {what} properties per condition and time point, pooling all replicates.}}"
+    )
+    lines.append(r"\end{table*}")
+
+    return "\n".join(lines)

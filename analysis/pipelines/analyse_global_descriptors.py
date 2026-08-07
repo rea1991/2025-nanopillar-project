@@ -77,6 +77,35 @@ def main() -> None:
     print("\n=== Summary ===")
     printing.print_object_count_summary(df, label=what)
 
+    print("\n=== Median values ===")
+    if what == "nuclei":
+        median_df = stats.compute_median_table(df, properties)
+
+        median_csv_path = TABLES_CSV_DIR / what / f"{what}_median_values.csv"
+        median_df.to_csv(median_csv_path, index=False)
+        print(f"Saved median values CSV to: {median_csv_path}")
+
+        median_tex = latex_tables.build_median_latex_table(median_df, properties, what)
+        median_tex_path = TABLES_TEX_DIR / what / f"{what}_median_values.tex"
+        with open(median_tex_path, "w") as f:
+            f.write(median_tex)
+        print(f"Saved median values LaTeX table to: {median_tex_path}")
+
+    if what == "condensates":
+
+        all_props = stats.CONDENSATES_PROPERTIES
+        median_df = stats.compute_median_table(df, all_props)
+
+        median_csv_path = TABLES_CSV_DIR / what / f"{what}_median_values_all.csv"
+        median_df.to_csv(median_csv_path, index=False)
+        print(f"Saved median values CSV to: {median_csv_path}")
+
+        median_tex_all = latex_tables.build_median_latex_table(median_df, all_props, what)
+        median_tex_path = TABLES_TEX_DIR / what / f"{what}_median_values_all.tex"
+        with open(median_tex_path, "w") as f:
+            f.write(median_tex_all)
+        print(f"Saved median values LaTeX table to: {median_tex_path}")
+
     for prop in properties:
         print(f"\n=== Property: {prop} ===")
 

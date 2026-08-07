@@ -8,6 +8,18 @@ from analysis.helpers import basics
 
 VALID_ALTERNATIVES = {"less", "greater", "two-sided"}
 
+CONDENSATES_PROPERTIES = [
+    "tot_num_condensates",
+    "total_volume_condensates_scaled",
+    "p_minimal_distance_condensates_scaled",
+    "mean_intensity_corrected",
+    "volume_condensates_um3",
+    "major_axis_HP1",
+    "intermediate_axis_HP1",
+    "minor_axis_HP1",
+    "r_dist_condensates_scaled",
+]
+
 
 def run_mw_tests_for_property(
     df: pd.DataFrame,
@@ -89,3 +101,47 @@ def run_mw_tests_for_property(
     res["signif_stars"] = res["p_adj_fdr_bh"].apply(basics.p_to_stars)
 
     return res
+
+
+def compute_median_table(df: pd.DataFrame, properties: List[str]) -> pd.DataFrame:
+    """
+    Compute, for each (time, pitch, height) condition, the median of each property, pooling all replicates together
+    (i.e. the median is taken over all rows matching that condition/time, regardless of which replicate they came from).
+
+    Returns a "long-ish" DataFrame with one row per (time_norm, pitch, height) and one column per property.
+    """
+
+    # (pitch, height) combos to report, in the order they should appear in the table.
+    # height=None marks the control condition, which has no pillar height.
+    _CONDITION_COMBOS = [("control", None)] + [
+        (pitch, height) for pitch in ("2um", "3um", "4um") for height in ("1000nm", "1600nm")
+    ]
+
+    _TIME_LABELS = ["6 hours", "24 hours"]
+
+    df_use = basics.prepare_for_condition_time(df)
+
+    rows = []
+    for time_label in _TIME_LABELS:
+        df_t = df_use.loc[df_use["time_norm"] == time_label]
+
+        for pitch, height in _CONDITION_COMBOS:
+            if pitch == "control":
+                mask = df_t["pitch"] == "control"
+            else:
+                mask = (df_t["pitch"] == pitch) & (df_t["pillar_height"] == height)
+
+            sub = df_t.loc[mask]
+
+            row = {
+                "time_norm": time_label,
+                "pitch": pitch,
+                "height": height if height is not None else "",
+            }
+            for prop in properties:
+                vals = sub[prop].dropna()
+                row[prop] = float(vals.median()) if not vals.empty else float("nan")
+
+            rows.append(row)
+
+    return pd.DataFrame(rows)
