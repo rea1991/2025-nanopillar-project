@@ -63,6 +63,27 @@ def _choose_winner(
     return "", "", sig_less, sig_greater
 
 
+# --- Formatting helpers for pitch/height ---
+def _pitch_label(p: object) -> str:
+    mapping = {
+        "2um": r"2",
+        "3um": r"3",
+        "4um": r"4",
+        "control": "Control",
+    }
+    p_str = str(p)
+    return mapping.get(p_str, _latex_escape(p_str))
+
+
+def _height_value(h: object) -> str:
+    mapping = {
+        "1000nm": "1.0",
+        "1600nm": "1.6",
+    }
+    h_str = str(h)
+    return mapping.get(h_str, _latex_escape(h_str))
+
+
 def build_combined_mwu_latex_table(
     prop: str,
     res_less: pd.DataFrame,
@@ -108,25 +129,6 @@ def build_combined_mwu_latex_table(
     merged = res_less_m.merge(res_greater_m, on=key_cols, how="inner")
     if merged.empty:
         return None
-
-    # --- Formatting helpers for pitch/height ---
-    def _pitch_label(p: object) -> str:
-        mapping = {
-            "2um": r"2",
-            "3um": r"3",
-            "4um": r"4",
-            "control": "Control",
-        }
-        p_str = str(p)
-        return mapping.get(p_str, _latex_escape(p_str))
-
-    def _height_value(h: object) -> str:
-        mapping = {
-            "1000nm": "1.0",
-            "1600nm": "1.6",
-        }
-        h_str = str(h)
-        return mapping.get(h_str, _latex_escape(h_str))
 
     prop_label = _latex_escape(prop)
 
