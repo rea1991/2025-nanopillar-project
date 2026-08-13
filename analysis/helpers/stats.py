@@ -103,13 +103,17 @@ def run_mw_tests_for_property(
     return res
 
 
-def compute_median_table(df: pd.DataFrame, properties: List[str]) -> pd.DataFrame:
+def compute_median_table(df: pd.DataFrame, properties: List[str], mean_props: List[str] = None) -> pd.DataFrame:
     """
     Compute, for each (time, pitch, height) condition, the median of each property, pooling all replicates together
     (i.e. the median is taken over all rows matching that condition/time, regardless of which replicate they came from).
 
     Returns a "long-ish" DataFrame with one row per (time_norm, pitch, height) and one column per property.
+
+    NB: Despite its name, the table can also add means of a subset of properties in parentheses. This was necessary,
+    for example, for the total number of condensates (for which median is not that representative).
     """
+    mean_props = mean_props or []
 
     # (pitch, height) combos to report, in the order they should appear in the table.
     # height=None marks the control condition, which has no pillar height.
@@ -141,6 +145,8 @@ def compute_median_table(df: pd.DataFrame, properties: List[str]) -> pd.DataFram
             for prop in properties:
                 vals = sub[prop].dropna()
                 row[prop] = float(vals.median()) if not vals.empty else float("nan")
+                if prop in mean_props:
+                    row[f"{prop}_mean"] = float(vals.mean()) if not vals.empty else float("nan")
 
             rows.append(row)
 

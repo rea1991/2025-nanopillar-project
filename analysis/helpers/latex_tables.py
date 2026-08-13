@@ -284,12 +284,16 @@ def build_combined_mwu_latex_table(
     return "\n".join(tex_lines)
 
 
-def build_median_latex_table(median_df: pd.DataFrame, properties: List[str], what: str) -> str:
+def build_median_latex_table(median_df, properties, what, mean_props: List[str] = None) -> str:
     """
     Build a single wide LaTeX table: rows = (time, pitch, height), columns = properties.
     Property names are rotated 90 degrees as headers, and the whole table is wrapped in
     \\resizebox so it still fits the page width even with many properties (e.g. condensates).
+
+    NB: Despite its name, the table can also add means of a subset of properties in parentheses. This was necessary,
+    for example, for the total number of condensates (for which median is not that representative).
     """
+    mean_props = mean_props or []
 
     # TODO This should be adopted for plots too
     _HEADER_LABELS = {
@@ -343,7 +347,14 @@ def build_median_latex_table(median_df: pd.DataFrame, properties: List[str], wha
             pitch_str = _pitch_label(r["pitch"])
             height_str = _height_value(r["height"])
 
-        val_strs = [f"{r[p]:.3f}" if pd.notna(r[p]) else "" for p in properties]
+        # This chunk formats median values and, optionally, some mean values (in parentheses)
+        val_strs = []
+        for p in properties:
+            med = r[p]
+            if p in mean_props and pd.notna(r.get(f"{p}_mean", pd.NA)):
+                val_strs.append(f"{med:.3f} ({r[f'{p}_mean']:.3f})" if pd.notna(med) else f"({r[f'{p}_mean']:.3f})")
+            else:
+                val_strs.append(f"{med:.3f}" if pd.notna(med) else "")
 
         line = f"{time_str} & {pitch_str} & {height_str} & " + " & ".join(val_strs) + r" \\"
         lines.append(line)
@@ -351,9 +362,16 @@ def build_median_latex_table(median_df: pd.DataFrame, properties: List[str], wha
     lines.append(r"\hline")
     lines.append(r"\end{tabular}%")
     lines.append(r"}")
-    lines.append(
-        rf"\caption{{Median values of {what} properties per condition and time point, pooling all replicates.}}"
-    )
+    if mean_props:
+        mean_props_labels = ", ".join(_latex_escape(p) for p in mean_props)  # or nicer display names if you have them
+        caption = (
+            rf"Median values of {what} properties per condition and time point, pooling all replicates. "
+            rf"For {mean_props_labels}, the mean is additionally reported in parentheses."
+        )
+    else:
+        caption = rf"Median values of {what} properties per condition and time point, pooling all replicates."
+
+    lines.append(rf"\caption{{{caption}}}")
     lines.append(r"\end{table*}")
 
     return "\n".join(lines)

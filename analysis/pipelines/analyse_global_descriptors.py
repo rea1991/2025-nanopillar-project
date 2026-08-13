@@ -94,13 +94,17 @@ def main() -> None:
     if what == "condensates":
 
         all_props = stats.CONDENSATES_PROPERTIES
-        median_df = stats.compute_median_table(df, all_props)
+
+        # We also want, for the total number of condensates, the mean values
+        median_df = stats.compute_median_table(df, all_props, mean_props=["tot_num_condensates"])
 
         median_csv_path = TABLES_CSV_DIR / what / f"{what}_median_values_all.csv"
         median_df.to_csv(median_csv_path, index=False)
         print(f"Saved median values CSV to: {median_csv_path}")
 
-        median_tex_all = latex_tables.build_median_latex_table(median_df, all_props, what)
+        median_tex_all = latex_tables.build_median_latex_table(
+            median_df, all_props, what, mean_props=["tot_num_condensates"]
+        )
         median_tex_path = TABLES_TEX_DIR / what / f"{what}_median_values_all.tex"
         with open(median_tex_path, "w") as f:
             f.write(median_tex_all)
