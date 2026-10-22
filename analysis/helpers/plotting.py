@@ -220,6 +220,7 @@ def plot_violin_per_condition_with_time(
     prop: str,
     what: str,  # "nuclei" or "condensates"
     out_dir: Path,
+    separate_figures: bool = False,
 ) -> None:
     """
     Create two side-by-side violin plots (6h and 24h) with:
@@ -238,20 +239,6 @@ def plot_violin_per_condition_with_time(
         df_6h = filter_intensity_outliers_per_condition(df_6h, prop)
         df_24h = filter_intensity_outliers_per_condition(df_24h, prop)
 
-    # --- Hard-coded figure layout and styling ---
-    fig_width_mm = 210
-    fig_height_mm = 50
-    fig_width_inches = fig_width_mm / 25.4
-    fig_height_inches = fig_height_mm / 25.4
-
-    fig, (ax1, ax2) = plt.subplots(
-        1,
-        2,
-        figsize=(fig_width_inches, fig_height_inches),
-        sharey=True,
-        dpi=300,
-    )
-
     shared_colors = layout.get_shared_colors()
     x_order, xticks = layout.get_condition_order_and_labels()
     palette = {cond: shared_colors[i] for i, cond in enumerate(x_order)}
@@ -259,132 +246,227 @@ def plot_violin_per_condition_with_time(
     # Pairs of comparison vs Control
     manual_pairs = [("Control", cond) for cond in x_order[1:]]
 
-    # --- 6 hours ---
-    sns.violinplot(
-        data=df_6h,
-        x="condition_merged",
-        y=prop,
-        hue="condition_merged",
-        order=x_order,
-        palette=palette,
-        width=0.7,
-        linewidth=0.7,
-        cut=0,
-        inner="box",
-        linecolor="black",
-        dodge=False,
-        legend=False,
-        ax=ax1,
-    )
-
-    add_mw_annotations(
-        ax=ax1,
-        data=df_6h,
-        x_col="condition_merged",
-        y_col=prop,
-        order=x_order,
-        pairs=manual_pairs,
-        correction="fdr_bh",
-        line_height=0.06,
-        line_offset=0.001,
-        text_offset=-0.03,
-        fontsize=fontsize,
-        line_width=0.7,
-        color_greater="blue",
-        color_less="red",
-    )
-
-    # --- 24 hours ---
-    sns.violinplot(
-        data=df_24h,
-        x="condition_merged",
-        y=prop,
-        hue="condition_merged",
-        order=x_order,
-        palette=palette,
-        width=0.7,
-        linewidth=0.7,
-        cut=0,
-        inner="box",
-        linecolor="black",
-        dodge=False,
-        legend=False,
-        ax=ax2,
-    )
-
-    add_mw_annotations(
-        ax=ax2,
-        data=df_24h,
-        x_col="condition_merged",
-        y_col=prop,
-        order=x_order,
-        pairs=manual_pairs,
-        correction="fdr_bh",
-        line_height=0.06,
-        line_offset=0.001,
-        text_offset=-0.03,
-        fontsize=fontsize,
-        line_width=0.7,
-        color_greater="blue",
-        color_less="red",
-    )
-
-    # --- Brackets and final layout ---
-    bottom_bracket_lw = 0.7
-
-    for ax in (ax1, ax2):
-        ax.set_xticks(range(len(xticks)))
-        ax.set_xticklabels(xticks)
-        ax.set_xlabel(None)
-        sns.despine(ax=ax)
-
-        ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
-        ax.yaxis.set_minor_locator(AutoMinorLocator(n=5))
-        ax.grid(axis="y", which="major", linestyle="--", linewidth=0.7, alpha=0.7)
-        ax.grid(axis="y", which="minor", linestyle=":", linewidth=0.5, alpha=0.5)
-        ax.tick_params(axis="y", which="minor", length=0)
-
-        # Force y-axis range for mean_intensity_corrected only
-        if prop == "mean_intensity_corrected":
-            ax.set_ylim(0, 500)
-
-        layout.add_height_brackets(ax, fontsize=fontsize, lw=bottom_bracket_lw)
-
-    ax2.set_ylabel(None)
-
-    # Optional titles
-    # ax1.set_title("Time = 6 hours", pad=10)
-    # ax2.set_title("Time = 24 hours", pad=10)
-
-    # --- Legend for annotation colors ---
-    legend_handles = [
-        Patch(color="blue", label="Control > Condition (greater)"),
-        Patch(color="red", label="Control < Condition (less)"),
-    ]
-
-    # Place legend at bottom center outside axes
-    fig.legend(
-        handles=legend_handles,
-        loc="lower center",
-        bbox_to_anchor=(0.5, -0.02),
-        ncol=2,
-        frameon=False,
-    )
-
-    plt.subplots_adjust(bottom=0.3)
-
-    # Save into figures/PNG/<what>/ and figures/SVG/<what>/
     png_dir = out_dir / "PNG" / what
     svg_dir = out_dir / "SVG" / what
 
-    png_path = png_dir / f"{prop}_violin_6h_24h.png"
-    svg_path = svg_dir / f"{prop}_violin_6h_24h.svg"
+    if not separate_figures:
+        # --- Hard-coded figure layout and styling ---
+        fig_width_mm = 210
+        fig_height_mm = 50
+        fig_width_inches = fig_width_mm / 25.4
+        fig_height_inches = fig_height_mm / 25.4
 
-    plt.savefig(png_path, bbox_inches="tight", dpi=300)
-    plt.savefig(svg_path, bbox_inches="tight")
-    plt.close(fig)
+        fig, (ax1, ax2) = plt.subplots(
+            1,
+            2,
+            figsize=(fig_width_inches, fig_height_inches),
+            sharey=True,
+            dpi=300,
+        )
 
-    print(f"Saved figures to:\n  {png_path}\n  {svg_path}")
+        # --- 6 hours ---
+        sns.violinplot(
+            data=df_6h,
+            x="condition_merged",
+            y=prop,
+            hue="condition_merged",
+            order=x_order,
+            palette=palette,
+            width=0.7,
+            linewidth=0.7,
+            cut=0,
+            inner="box",
+            linecolor="black",
+            dodge=False,
+            legend=False,
+            ax=ax1,
+        )
+
+        add_mw_annotations(
+            ax=ax1,
+            data=df_6h,
+            x_col="condition_merged",
+            y_col=prop,
+            order=x_order,
+            pairs=manual_pairs,
+            correction="fdr_bh",
+            line_height=0.06,
+            line_offset=0.001,
+            text_offset=-0.03,
+            fontsize=fontsize,
+            line_width=0.7,
+            color_greater="blue",
+            color_less="red",
+        )
+
+        # --- 24 hours ---
+        sns.violinplot(
+            data=df_24h,
+            x="condition_merged",
+            y=prop,
+            hue="condition_merged",
+            order=x_order,
+            palette=palette,
+            width=0.7,
+            linewidth=0.7,
+            cut=0,
+            inner="box",
+            linecolor="black",
+            dodge=False,
+            legend=False,
+            ax=ax2,
+        )
+
+        add_mw_annotations(
+            ax=ax2,
+            data=df_24h,
+            x_col="condition_merged",
+            y_col=prop,
+            order=x_order,
+            pairs=manual_pairs,
+            correction="fdr_bh",
+            line_height=0.06,
+            line_offset=0.001,
+            text_offset=-0.03,
+            fontsize=fontsize,
+            line_width=0.7,
+            color_greater="blue",
+            color_less="red",
+        )
+
+        # --- Brackets and final layout ---
+        bottom_bracket_lw = 0.7
+
+        for ax in (ax1, ax2):
+            ax.set_xticks(range(len(xticks)))
+            ax.set_xticklabels(xticks)
+            ax.set_xlabel(None)
+            sns.despine(ax=ax)
+
+            ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
+            ax.yaxis.set_minor_locator(AutoMinorLocator(n=5))
+            ax.grid(axis="y", which="major", linestyle="--", linewidth=0.7, alpha=0.7)
+            ax.grid(axis="y", which="minor", linestyle=":", linewidth=0.5, alpha=0.5)
+            ax.tick_params(axis="y", which="minor", length=0)
+
+            # Force y-axis range for mean_intensity_corrected only
+            if prop == "mean_intensity_corrected":
+                ax.set_ylim(0, 500)
+
+            layout.add_height_brackets(ax, fontsize=fontsize, lw=bottom_bracket_lw)
+
+        ax2.set_ylabel(None)
+
+        # Optional titles
+        # ax1.set_title("Time = 6 hours", pad=10)
+        # ax2.set_title("Time = 24 hours", pad=10)
+
+        # --- Legend for annotation colors ---
+        legend_handles = [
+            Patch(color="blue", label="Control > Condition (greater)"),
+            Patch(color="red", label="Control < Condition (less)"),
+        ]
+
+        # Place legend at bottom center outside axes
+        fig.legend(
+            handles=legend_handles,
+            loc="lower center",
+            bbox_to_anchor=(0.5, -0.02),
+            ncol=2,
+            frameon=False,
+        )
+
+        plt.subplots_adjust(bottom=0.3)
+
+        # Save into figures/PNG/<what>/ and figures/SVG/<what>/
+        png_path = png_dir / f"{prop}_violin_6h_24h.png"
+        svg_path = svg_dir / f"{prop}_violin_6h_24h.svg"
+
+        plt.savefig(png_path, bbox_inches="tight", dpi=300)
+        plt.savefig(svg_path, bbox_inches="tight")
+        plt.close(fig)
+
+        print(f"Saved figures to:\n  {png_path}\n  {svg_path}")
+
+    else:
+        # --- Same plot, but 6h and 24h saved as separate standalone figures ---
+        bottom_bracket_lw = 0.7
+
+        for df_time, time_tag in [(df_6h, "6h"), (df_24h, "24h")]:
+            fig, ax = plt.subplots(figsize=(110 / 25.4, 50 / 25.4), dpi=300)
+
+            sns.violinplot(
+                data=df_time,
+                x="condition_merged",
+                y=prop,
+                hue="condition_merged",
+                order=x_order,
+                palette=palette,
+                width=0.7,
+                linewidth=0.7,
+                cut=0,
+                inner="box",
+                linecolor="black",
+                dodge=False,
+                legend=False,
+                ax=ax,
+            )
+
+            add_mw_annotations(
+                ax=ax,
+                data=df_time,
+                x_col="condition_merged",
+                y_col=prop,
+                order=x_order,
+                pairs=manual_pairs,
+                correction="fdr_bh",
+                line_height=0.06,
+                line_offset=0.001,
+                text_offset=-0.03,
+                fontsize=fontsize,
+                line_width=0.7,
+                color_greater="blue",
+                color_less="red",
+            )
+
+            ax.set_xticks(range(len(xticks)))
+            ax.set_xticklabels(xticks)
+            ax.set_xlabel(None)
+            sns.despine(ax=ax)
+
+            ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
+            ax.yaxis.set_minor_locator(AutoMinorLocator(n=5))
+            ax.grid(axis="y", which="major", linestyle="--", linewidth=0.7, alpha=0.7)
+            ax.grid(axis="y", which="minor", linestyle=":", linewidth=0.5, alpha=0.5)
+            ax.tick_params(axis="y", which="minor", length=0)
+
+            if prop == "mean_intensity_corrected":
+                ax.set_ylim(0, 500)
+
+            layout.add_height_brackets(ax, fontsize=fontsize, lw=bottom_bracket_lw)
+
+            legend_handles = [
+                Patch(color="blue", label="Control > Condition (greater)"),
+                Patch(color="red", label="Control < Condition (less)"),
+            ]
+            fig.legend(
+                handles=legend_handles,
+                loc="lower center",
+                bbox_to_anchor=(0.5, -0.02),
+                ncol=2,
+                frameon=False,
+            )
+
+            plt.subplots_adjust(bottom=0.35)
+
+            png_path = png_dir / f"{prop}_violin_{time_tag}.png"
+            svg_path = svg_dir / f"{prop}_violin_{time_tag}.svg"
+
+            plt.savefig(png_path, bbox_inches="tight", dpi=300)
+            plt.savefig(svg_path, bbox_inches="tight")
+            plt.close(fig)
+
+            print(f"Saved figure to:\n  {png_path}\n  {svg_path}")
 
 
 def plot_counts_per_condition_replicate_with_time(

@@ -44,6 +44,11 @@ def main() -> None:
         required=True,
         help="Object type to analyze.",
     )
+    parser.add_argument(
+        "--separate-figures",
+        action="store_true",
+        help="Save violin plots as separate 6h/24h figures instead of one combined figure.",
+    )
     args = parser.parse_args()
     what = args.what
 
@@ -130,7 +135,9 @@ def main() -> None:
         print(f"Saved combined 6h/24h LaTeX stats table to: {tex_path}")
 
         # plots
-        plotting.plot_violin_per_condition_with_time(df, prop, what, FIGURES_DIR)
+        plotting.plot_violin_per_condition_with_time(
+            df, prop, what, FIGURES_DIR, separate_figures=args.separate_figures
+        )
 
     # Plot counts per replicate (one bar per REP, 6 h vs 24 h)
     plotting.plot_counts_per_condition_replicate_with_time(df, what=what, out_dir=FIGURES_DIR)
