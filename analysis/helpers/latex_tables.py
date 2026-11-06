@@ -1,6 +1,28 @@
+import math
 from typing import List, Optional, Tuple
 
 import pandas as pd
+
+
+def _fmt_median(x) -> str:
+    return "" if pd.isna(x) else f"{x:.3f}"
+
+
+def _fmt_count(x) -> str:
+    if pd.isna(x):
+        return ""
+    return f"{x:.0f}" if float(x).is_integer() else f"{x:.1f}"
+
+
+def _fmt_median_mean_sd(med, mean, sd) -> str:
+    if pd.isna(med):
+        return ""
+    s = _fmt_count(med)
+    if pd.isna(mean):
+        return s
+    if pd.isna(sd):
+        return rf"{s} ({mean:.3f})"
+    return rf"{s} ({mean:.3f} $\pm$ {sd:.3f})"
 
 
 def _latex_escape(s: object) -> str:
@@ -350,11 +372,10 @@ def build_median_latex_table(median_df, properties, what, mean_props: List[str] 
         # This chunk formats median values and, optionally, some mean values (in parentheses)
         val_strs = []
         for p in properties:
-            med = r[p]
-            if p in mean_props and pd.notna(r.get(f"{p}_mean", pd.NA)):
-                val_strs.append(f"{med:.3f} ({r[f'{p}_mean']:.3f})" if pd.notna(med) else f"({r[f'{p}_mean']:.3f})")
+            if p in mean_props:
+                val_strs.append(_fmt_median_mean_sd(r[p], r.get(f"{p}_mean", pd.NA), r.get(f"{p}_sd", pd.NA)))
             else:
-                val_strs.append(f"{med:.3f}" if pd.notna(med) else "")
+                val_strs.append(_fmt_median(r[p]))
 
         line = f"{time_str} & {pitch_str} & {height_str} & " + " & ".join(val_strs) + r" \\"
         lines.append(line)
