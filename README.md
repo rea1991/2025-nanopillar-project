@@ -2,6 +2,8 @@
 
 ## Geometry processing & data analysis
 
+The following scripts run in the environment defined under `environments/2025-shape-analysis`.
+
 ### Generate approximations and compute curvatures
 
 Run the following, after updating the config file `data/input/configs/reconstruct.conf`:
@@ -11,6 +13,8 @@ geometry_processing/pipelines/run_approximate_nucleus_surface.sh
 ```
 
 ### Generate projections
+
+To run this step, you will need preprocessed files matching the pattern `REP*_mesh_curvature_pillar_triplets.csv`.
 
 ```bash
 python geometry_processing/pipelines/run_pillar_vs_interpillar_curvature_projections_from_csv.py \
