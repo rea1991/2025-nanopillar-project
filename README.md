@@ -4,7 +4,7 @@
 
 ### Generate approximations and compute curvatures
 
-Run the following, after updating the config file `data/input/configs`:
+Run the following, after updating the config file `data/input/configs/reconstruct.conf`:
 
 ```bash
 geometry_processing/pipelines/run_approximate_nucleus_surface.sh
