@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 
-name: 2025-shape-analysis
+name: 2025-nanopillar-project
 channels:
   - conda-forge
   - bioconda
